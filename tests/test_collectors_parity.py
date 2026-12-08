@@ -37,6 +37,9 @@ class _Rows:
     def __iter__(self):
         return iter(self._rows)
 
+    def __len__(self):
+        return len(self._rows)
+
     def all(self):
         return self
 
