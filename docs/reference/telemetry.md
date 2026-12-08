@@ -304,3 +304,5 @@ Server information retains display name, country and ISP, not the host or locati
 | `dispatcharr_speedtest_packet_loss_percent` | Not in the supported speed test schema. |
 | `dispatcharr_speedtest_download_latency_ms` | Not in the supported speed test schema. |
 | `dispatcharr_speedtest_upload_latency_ms` | Not in the supported speed test schema. |
+
+<!-- Deliberately stale reference for CI negative control. -->
