@@ -47,6 +47,35 @@ check-plugin:
 package:
     uv run --locked python tools/build_zip.py
 
+# Install or verify the pinned Weaver CLI
+[group('gen')]
+setup-weaver:
+    python3 tools/install_weaver.py
+
+# Regenerate the checked-in semantic conventions
+[group('gen')]
+gen-semconv:
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; \
+        just _render-semconv "$tmp"; \
+        cp "$tmp/_semconv.py" dispatcharr2otel/_semconv.py; \
+        mkdir -p docs/reference; \
+        cp "$tmp/telemetry.md" docs/reference/telemetry.md
+
+# Validate the registry and reject stale generated files without rewriting them
+[group('check')]
+check-semconv:
+    .tools/weaver registry check --v2 -r registry/
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; \
+        just _render-semconv "$tmp"; \
+        stale=0; \
+        diff -u dispatcharr2otel/_semconv.py "$tmp/_semconv.py" || stale=1; \
+        diff -u docs/reference/telemetry.md "$tmp/telemetry.md" || stale=1; \
+        if (( stale )); then echo 'Generated SemConv files differ; run just gen-semconv.' >&2; exit 1; fi
+
+_render-semconv output:
+    .tools/weaver registry generate --v2 -r registry/ -t templates/registry python {{ quote(output) }}
+    .tools/weaver registry generate --v2 -r registry/ -t templates/registry markdown {{ quote(output) }}
+
 # Run the full local and CI gate
 [group('check')]
 check: fmt-check lint typecheck test check-plugin

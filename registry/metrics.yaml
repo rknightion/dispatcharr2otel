@@ -1,0 +1,520 @@
+file_format: definition/2
+
+attribute_groups:
+  - id: dispatcharr.metric.m3u.account
+    visibility: internal
+    attributes:
+      - ref: dispatcharr.m3u.account.name
+      - ref: dispatcharr.m3u.account.type
+      - ref: dispatcharr.m3u.account.status
+      - ref: server.address
+        requirement_level: opt_in
+        note: Host only, when source URL visibility is enabled.
+  - id: dispatcharr.metric.m3u.profile
+    visibility: internal
+    attributes:
+      - ref: dispatcharr.m3u.account.name
+      - ref: dispatcharr.m3u.profile.name
+  - id: dispatcharr.metric.channel
+    visibility: internal
+    attributes:
+      - ref: dispatcharr.channel.number
+      - ref: dispatcharr.channel.name
+      - ref: dispatcharr.channel.group
+  - id: dispatcharr.metric.epg.source
+    visibility: internal
+    attributes:
+      - ref: dispatcharr.epg.source.name
+      - ref: dispatcharr.epg.source.type
+      - ref: dispatcharr.epg.source.status
+  - id: dispatcharr.metric.stream
+    visibility: internal
+    attributes:
+      - ref: dispatcharr.stream.type
+        requirement_level: required
+      - ref: dispatcharr.channel.number
+      - ref: dispatcharr.channel.name
+      - ref: dispatcharr.m3u.profile.name
+  - id: dispatcharr.metric.client
+    visibility: internal
+    attributes:
+      - ref: dispatcharr.stream.type
+        requirement_level: required
+      - ref: dispatcharr.channel.number
+      - ref: dispatcharr.client.device
+      - ref: user_agent.name
+  - id: dispatcharr.metric.client.transfer
+    visibility: internal
+    attributes:
+      - ref_group: dispatcharr.metric.client
+      - ref: client.address
+        requirement_level: opt_in
+        note: Only when client IP export is enabled and clients are not aggregated by channel.
+      - ref: dispatcharr.client.id
+        requirement_level: opt_in
+        note: Only in full client identity mode.
+  - id: dispatcharr.metric.export
+    visibility: internal
+    attributes:
+      - ref: dispatcharr.signal
+        requirement_level: required
+      - ref: dispatcharr.export.outcome
+        requirement_level: required
+metrics:
+  - name: dispatcharr.m3u.account.count
+    instrument: gauge
+    unit: '{account}'
+    stability: development
+    brief: Number of M3U accounts by status.
+    attributes: [{ref: dispatcharr.m3u.account.status}]
+    annotations:
+      value_type: int
+      legacy_metrics: [dispatcharr_m3u_accounts, dispatcharr_m3u_account_status]
+  - name: dispatcharr.m3u.account.status
+    instrument: gauge
+    unit: '1'
+    stability: development
+    brief: Presence of an M3U account in the reported status.
+    attributes: [{ref_group: dispatcharr.metric.m3u.account}]
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_m3u_account_info]}
+  - name: dispatcharr.m3u.account.streams
+    instrument: gauge
+    unit: '{stream}'
+    stability: development
+    brief: Number of streams in an M3U account.
+    attributes: [{ref_group: dispatcharr.metric.m3u.account}]
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_m3u_account_stream_count]}
+  - name: dispatcharr.m3u.profile.connections
+    instrument: gauge
+    unit: '{connection}'
+    stability: development
+    brief: Active connections for an M3U profile.
+    attributes: [{ref_group: dispatcharr.metric.m3u.profile}]
+    annotations:
+      value_type: int
+      legacy_metrics: [dispatcharr_profile_connections, dispatcharr_stream_profile_connections]
+  - name: dispatcharr.m3u.profile.connections.limit
+    instrument: gauge
+    unit: '{connection}'
+    stability: development
+    brief: Configured connection limit for an M3U profile.
+    attributes: [{ref_group: dispatcharr.metric.m3u.profile}]
+    annotations:
+      value_type: int
+      legacy_metrics: [dispatcharr_profile_max_connections, dispatcharr_stream_profile_max_connections]
+  - name: dispatcharr.m3u.profile.connections.utilization
+    instrument: gauge
+    unit: '1'
+    stability: development
+    brief: Fraction of an M3U profile's connection limit in use.
+    attributes: [{ref_group: dispatcharr.metric.m3u.profile}]
+    annotations: {value_type: double, legacy_metrics: [dispatcharr_profile_connection_usage]}
+  - name: dispatcharr.m3u.profile.expiry
+    instrument: gauge
+    unit: d
+    stability: development
+    brief: Days remaining until the M3U profile expires.
+    attributes: [{ref_group: dispatcharr.metric.m3u.profile}]
+    annotations: {value_type: double, legacy_metrics: [dispatcharr_profile_days_to_expiry]}
+  - name: dispatcharr.channel.count
+    instrument: gauge
+    unit: '{channel}'
+    stability: development
+    brief: Number of configured channels.
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_channels]}
+  - name: dispatcharr.channel.group.count
+    instrument: gauge
+    unit: '{group}'
+    stability: development
+    brief: Number of configured channel groups.
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_channel_groups]}
+  - name: dispatcharr.channel.sources
+    instrument: gauge
+    unit: '{stream}'
+    stability: development
+    brief: Number of stream sources configured for the channel.
+    attributes: [{ref_group: dispatcharr.metric.channel}]
+    annotations:
+      value_type: int
+      legacy_metrics: [dispatcharr_channel_source_count, dispatcharr_channel_info]
+  - name: dispatcharr.channel.catchup_window
+    instrument: gauge
+    unit: d
+    stability: development
+    brief: Configured catch-up window for the channel.
+    attributes: [{ref_group: dispatcharr.metric.channel}]
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_channel_catchup_days]}
+  - name: dispatcharr.epg.source.count
+    instrument: gauge
+    unit: '{source}'
+    stability: development
+    brief: Number of programme guide sources by status.
+    attributes: [{ref: dispatcharr.epg.source.status}]
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_epg_sources]}
+  - name: dispatcharr.epg.source.status
+    instrument: gauge
+    unit: '1'
+    stability: development
+    brief: Presence of a programme guide source in the reported status.
+    attributes: [{ref_group: dispatcharr.metric.epg.source}]
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_epg_source_status]}
+  - name: dispatcharr.epg.source.priority
+    instrument: gauge
+    unit: '1'
+    stability: development
+    brief: Configured priority of the programme guide source.
+    attributes: [{ref_group: dispatcharr.metric.epg.source}]
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_epg_source_priority]}
+  - name: dispatcharr.user.active_streams
+    instrument: gauge
+    unit: '{stream}'
+    stability: development
+    brief: Number of active streams for the user.
+    attributes: [{ref: user.name}]
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_user_active_streams]}
+  - name: dispatcharr.user.stream_limit
+    instrument: gauge
+    unit: '{stream}'
+    stability: development
+    brief: Configured stream limit for the user.
+    attributes: [{ref: user.name}]
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_user_stream_limit]}
+  - name: dispatcharr.user.joined_time
+    instrument: gauge
+    unit: s
+    stability: development
+    brief: Unix time at which the user joined.
+    attributes: [{ref: user.name}]
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_user_date_joined_timestamp]}
+  - name: dispatcharr.user.info
+    instrument: gauge
+    unit: '1'
+    stability: development
+    brief: Presence of the user and their account level.
+    attributes: [{ref: user.name}, {ref: user.id}, {ref: dispatcharr.user.level}]
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_user_info]}
+  - name: dispatcharr.plugin.count
+    instrument: gauge
+    unit: '{plugin}'
+    stability: development
+    brief: Number of installed plugins by enabled state.
+    attributes: [{ref: dispatcharr.plugin.enabled}]
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_plugins]}
+  - name: dispatcharr.plugin.info
+    instrument: gauge
+    unit: '1'
+    stability: development
+    brief: Presence of an installed plugin and its version and enabled state.
+    attributes:
+      - ref: dispatcharr.plugin.key
+      - ref: dispatcharr.plugin.version
+      - ref: dispatcharr.plugin.enabled
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_plugin_info]}
+  - name: dispatcharr.plugin.repo.count
+    instrument: gauge
+    unit: '{repo}'
+    stability: development
+    brief: Number of configured plugin repositories.
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_plugin_repos]}
+  - name: dispatcharr.plugin.repo.last_fetch_time
+    instrument: gauge
+    unit: s
+    stability: development
+    brief: Unix time of the last fetch from a plugin repository.
+    attributes: [{ref: dispatcharr.plugin.repo.name}]
+    annotations:
+      value_type: int
+      legacy_metrics: [dispatcharr_plugin_repo_last_fetch_timestamp, dispatcharr_plugin_repo_info]
+  - name: dispatcharr.celery.queue.depth
+    instrument: gauge
+    unit: '{task}'
+    stability: development
+    brief: Number of waiting tasks in a Celery queue.
+    attributes:
+      - ref: messaging.destination.name
+        requirement_level: required
+        examples: [celery, plugins, dvr]
+        note: Only the celery, plugins and dvr queues are sampled.
+    annotations: {value_type: int}
+  - name: dispatcharr.stream.active
+    instrument: gauge
+    unit: '{stream}'
+    stability: development
+    brief: Number of active proxy streams by type.
+    attributes: [{ref: dispatcharr.stream.type, requirement_level: required}]
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_active_streams]}
+  - name: dispatcharr.stream.clients
+    instrument: gauge
+    unit: '{client}'
+    stability: development
+    brief: Number of connected clients of a proxy stream.
+    attributes: [{ref_group: dispatcharr.metric.stream}]
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_stream_active_clients]}
+  - name: dispatcharr.stream.available
+    instrument: gauge
+    unit: '{stream}'
+    stability: development
+    brief: Number of available sources for a proxy stream.
+    attributes: [{ref_group: dispatcharr.metric.stream}]
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_stream_available_streams]}
+  - name: dispatcharr.stream.failover_index
+    instrument: gauge
+    unit: '1'
+    stability: development
+    brief: Index of the active source in the stream's failover list.
+    attributes: [{ref_group: dispatcharr.metric.stream}]
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_stream_index]}
+  - name: dispatcharr.stream.uptime
+    instrument: gauge
+    unit: s
+    stability: development
+    brief: Elapsed time since the proxy stream started.
+    attributes: [{ref_group: dispatcharr.metric.stream}]
+    annotations: {value_type: double, legacy_metrics: [dispatcharr_stream_uptime_seconds]}
+  - name: dispatcharr.stream.bitrate
+    instrument: gauge
+    unit: bit/s
+    stability: development
+    brief: Measured proxy stream bitrate.
+    attributes:
+      - ref_group: dispatcharr.metric.stream
+      - ref: dispatcharr.stream.bitrate.kind
+        requirement_level: required
+    annotations:
+      value_type: double
+      legacy_metrics:
+        - dispatcharr_stream_video_bitrate_bps
+        - dispatcharr_stream_transcode_bitrate_bps
+        - dispatcharr_stream_avg_bitrate_bps
+        - dispatcharr_stream_current_bitrate_bps
+  - name: dispatcharr.stream.transfer
+    instrument: gauge
+    unit: By
+    stability: development
+    brief: Bytes transferred by an active stream.
+    note: This gauge can fall when an active stream ends.
+    attributes: [{ref_group: dispatcharr.metric.stream}]
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_stream_total_transfer_mb]}
+  - name: dispatcharr.stream.fps
+    instrument: gauge
+    unit: '{frame}/s'
+    stability: development
+    brief: Video frames per second for a proxy stream.
+    attributes: [{ref_group: dispatcharr.metric.stream}]
+    annotations: {value_type: double, legacy_metrics: [dispatcharr_stream_fps]}
+  - name: dispatcharr.stream.buffering_speed
+    instrument: gauge
+    unit: '1'
+    stability: development
+    brief: Stream buffering speed relative to real time.
+    attributes: [{ref_group: dispatcharr.metric.stream}]
+    annotations: {value_type: double, legacy_metrics: [dispatcharr_stream_buffering_speed]}
+  - name: dispatcharr.stream.metadata.info
+    instrument: gauge
+    unit: '1'
+    stability: development
+    brief: Presence of stream codec and resolution metadata.
+    attributes:
+      - ref_group: dispatcharr.metric.stream
+      - ref: dispatcharr.stream.codec.video
+      - ref: dispatcharr.stream.codec.audio
+      - ref: dispatcharr.stream.resolution
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_stream_metadata]}
+  - name: dispatcharr.client.active
+    instrument: gauge
+    unit: '{client}'
+    stability: development
+    brief: Number of active proxy clients.
+    attributes: [{ref_group: dispatcharr.metric.client}]
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_active_clients]}
+  - name: dispatcharr.client.info
+    instrument: gauge
+    unit: '1'
+    stability: development
+    brief: Presence of a client with the reported identity dimensions.
+    attributes:
+      - ref_group: dispatcharr.metric.client
+      - ref: user.name
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_client_info]}
+  - name: dispatcharr.client.connection.duration
+    instrument: gauge
+    unit: s
+    stability: development
+    brief: Elapsed time of a client connection.
+    attributes: [{ref_group: dispatcharr.metric.client.transfer}]
+    annotations:
+      value_type: double
+      legacy_metrics: [dispatcharr_client_connection_duration_seconds]
+  - name: dispatcharr.client.transfer
+    instrument: gauge
+    unit: By
+    stability: development
+    brief: Bytes transferred to connected clients.
+    note: This gauge can fall when clients disconnect.
+    attributes: [{ref_group: dispatcharr.metric.client.transfer}]
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_client_bytes_sent]}
+  - name: dispatcharr.client.transfer.rate
+    instrument: gauge
+    unit: bit/s
+    stability: development
+    brief: Transfer rate to connected clients.
+    attributes:
+      - ref_group: dispatcharr.metric.client.transfer
+      - ref: dispatcharr.rate.kind
+        requirement_level: required
+    annotations:
+      value_type: double
+      legacy_metrics:
+        - dispatcharr_client_avg_transfer_rate_bps
+        - dispatcharr_client_current_transfer_rate_bps
+  - name: dispatcharr.instance.info
+    instrument: gauge
+    unit: '1'
+    stability: development
+    brief: Presence of a Dispatcharr instance with its running version.
+    attributes: [{ref: service.version}]
+    annotations:
+      value_type: int
+      legacy_metrics: [dispatcharr_info, dispatcharr_exporter_info]
+  - name: dispatcharr.otel.collection.duration
+    instrument: gauge
+    unit: s
+    stability: development
+    brief: Elapsed time of the latest collection per collector.
+    attributes: [{ref: dispatcharr.collector.name, requirement_level: required}]
+    annotations: {value_type: double}
+  - name: dispatcharr.otel.export.duration
+    instrument: gauge
+    unit: s
+    stability: development
+    brief: Elapsed time of the latest export attempt by signal and outcome.
+    attributes: [{ref_group: dispatcharr.metric.export}]
+    annotations: {value_type: double}
+  - name: dispatcharr.otel.export.batches
+    instrument: counter
+    unit: '{batch}'
+    stability: development
+    brief: Number of export batches by signal and outcome.
+    note: Cumulative monotonic Sum with the current leader's start time.
+    attributes: [{ref_group: dispatcharr.metric.export}]
+    annotations: {value_type: int, temporality: cumulative}
+  - name: dispatcharr.otel.export.dropped
+    instrument: counter
+    unit: '{item}'
+    stability: development
+    brief: Number of dropped telemetry items by signal and reason.
+    note: Cumulative monotonic Sum with the current leader's start time.
+    attributes:
+      - ref: dispatcharr.signal
+        requirement_level: required
+      - ref: dispatcharr.drop.reason
+        requirement_level: required
+    annotations: {value_type: int, temporality: cumulative}
+  - name: dispatcharr.speedtest.last_attempt_time
+    instrument: gauge
+    unit: s
+    stability: development
+    brief: Unix time of the last speed test attempt.
+    annotations:
+      value_type: int
+      legacy_metrics: [dispatcharr_speedtest_last_attempt_timestamp_seconds]
+  - name: dispatcharr.speedtest.last_attempt_success
+    instrument: gauge
+    unit: '1'
+    stability: development
+    brief: One if the last speed test attempt succeeded, otherwise zero.
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_speedtest_last_attempt_success]}
+  - name: dispatcharr.speedtest.last_success_time
+    instrument: gauge
+    unit: s
+    stability: development
+    brief: Unix time of the last successful speed test.
+    annotations:
+      value_type: int
+      legacy_metrics: [dispatcharr_speedtest_last_success_timestamp_seconds]
+  - name: dispatcharr.speedtest.last_skip_time
+    instrument: gauge
+    unit: s
+    stability: development
+    brief: Unix time of the last skipped speed test.
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_speedtest_last_skip_timestamp_seconds]}
+  - name: dispatcharr.speedtest.bandwidth
+    instrument: gauge
+    unit: bit/s
+    stability: development
+    brief: Bandwidth from the latest successful speed test by direction.
+    attributes: [{ref: dispatcharr.speedtest.direction, requirement_level: required}]
+    annotations:
+      value_type: double
+      legacy_metrics: [dispatcharr_speedtest_download_mbps, dispatcharr_speedtest_upload_mbps]
+  - name: dispatcharr.speedtest.latency
+    instrument: gauge
+    unit: s
+    stability: development
+    brief: Idle latency (ping or jitter) from the latest successful speed test.
+    attributes: [{ref: dispatcharr.speedtest.latency.kind, requirement_level: required}]
+    annotations:
+      value_type: double
+      legacy_metrics: [dispatcharr_speedtest_latency_ms, dispatcharr_speedtest_jitter_ms]
+  - name: dispatcharr.speedtest.server.info
+    instrument: gauge
+    unit: '1'
+    stability: development
+    brief: Presence of server and network metadata from the latest successful speed test.
+    attributes:
+      - ref: dispatcharr.speedtest.server.name
+      - ref: dispatcharr.speedtest.server.country
+      - ref: dispatcharr.speedtest.isp
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_speedtest_server_info]}
+  - name: dispatcharr.usage.transfer
+    instrument: counter
+    unit: By
+    stability: development
+    brief: Lifetime sampled stream bytes by direction.
+    note: External cumulative monotonic Sum with an unset start time.
+    attributes: [{ref: network.io.direction, requirement_level: required}]
+    annotations: {value_type: int, temporality: cumulative, legacy_metrics: [dispatcharr_usage_bytes_total]}
+  - name: dispatcharr.usage.user.transfer
+    instrument: counter
+    unit: By
+    stability: development
+    brief: Lifetime sampled stream bytes by user and direction.
+    note: External cumulative monotonic Sum with an unset start time.
+    attributes: [{ref: network.io.direction, requirement_level: required}, {ref: user.name}]
+    annotations:
+      value_type: int
+      temporality: cumulative
+      legacy_metrics: [dispatcharr_usage_user_bytes_total]
+  - name: dispatcharr.usage.channel.transfer
+    instrument: counter
+    unit: By
+    stability: development
+    brief: Lifetime sampled stream bytes by channel and direction.
+    note: External cumulative monotonic Sum with an unset start time.
+    attributes:
+      - ref: network.io.direction
+        requirement_level: required
+      - ref: dispatcharr.channel.name
+    annotations:
+      value_type: int
+      temporality: cumulative
+      legacy_metrics: [dispatcharr_usage_channel_bytes_total]
+  - name: dispatcharr.usage.period.transfer
+    instrument: gauge
+    unit: By
+    stability: development
+    brief: Sampled stream bytes in the reported period and direction.
+    attributes:
+      - ref: network.io.direction
+        requirement_level: required
+      - ref: dispatcharr.usage.period
+        requirement_level: required
+    annotations: {value_type: int, legacy_metrics: [dispatcharr_usage_period_bytes]}
+  - name: dispatcharr.usage.last_poll_time
+    instrument: gauge
+    unit: s
+    stability: development
+    brief: Unix time of the last stream usage poll.
+    annotations:
+      value_type: int
+      legacy_metrics: [dispatcharr_usage_last_poll_timestamp_seconds]

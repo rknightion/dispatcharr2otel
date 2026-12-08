@@ -8,6 +8,7 @@
       "extra-files": [
         { "type": "json", "path": "dispatcharr2otel/plugin.json", "jsonpath": "$.version" },
         { "type": "generic", "path": "dispatcharr2otel/__init__.py" },
+        { "type": "generic", "path": "registry/manifest.yaml" },
         { "type": "toml", "path": "uv.lock", "jsonpath": "$.package[?(@.name.value=='dispatcharr2otel')].version" }
       ]
     }

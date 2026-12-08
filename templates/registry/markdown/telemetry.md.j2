@@ -1,0 +1,124 @@
+# Telemetry Reference
+
+> Generated from the Weaver registry by `just gen-semconv`. Edit the registry or the template, not this page.
+
+This is the target telemetry schema, not a list of signals enabled by default. The schema URL
+is `{{ ctx.schema_base_url }}/<plugin version>`. Standard attributes come from
+{% for dependency in ctx.dependencies %}
+[OpenTelemetry Semantic Conventions]({{ dependency }}).
+{% endfor %}
+
+{% macro attributes(items) -%}
+{% for attr in items | sort(attribute='key') -%}
+`{{ attr.key }}`{% if attr.requirement_level == 'opt_in' %} (opt-in){% endif %}{{ ', ' if not loop.last }}
+{%- else -%}
+None
+{%- endfor %}
+{%- endmacro %}
+{% macro description(signal) -%}
+{{ signal.brief }}{% if signal.note %} {{ signal.note }}{% endif %}
+{%- endmacro %}
+
+## Resource identity
+
+One resource describes the Dispatcharr instance for all three signals. `service.name` defaults
+to `dispatcharr`; `service.instance.id` is configured or persisted as a stable UUID.
+`service.version` is the Dispatcharr version, while `telemetry.sdk.version` is the plugin
+version. `telemetry.sdk.name` is `dispatcharr2otel` and `telemetry.sdk.language` is `python`.
+Set `service.namespace` or `host.name` explicitly to include them. The deployment environment
+defaults to `production`; `staging`, `development` and `test` are also supported.
+
+| Entity | Identity attributes | Other resource attributes |
+| --- | --- | --- |
+{% for entity in ctx.registry.entities | sort(attribute='type') %}
+| `{{ entity.type }}` | {{ attributes(entity.identity) }} | {{ attributes(entity.description) }} |
+{% endfor %}
+
+## Metrics
+
+Metric dimensions describe bounded categories by default. Raw user-agent strings, full source
+URLs, stream IDs and programme titles are not metric dimensions. Client addresses are optional;
+client session IDs require explicit full client identity mode. Channel aggregation drops all
+per-client identity dimensions. Account `server.address` is the host only when source URL
+visibility is enabled.
+
+`Gauge` values describe the current sample and can fall, including when an active stream or
+client connection closes. The plugin's cumulative monotonic sums start at leader acquisition.
+External stream usage counters leave the start time unset so leader changes do not look like
+counter resets. Stream usage direction is `receive` for ingress and `transmit` for egress.
+
+| Metric | OTLP data type | Value | Unit | Datapoint attributes | Meaning |
+| --- | --- | --- | --- | --- | --- |
+{% for metric in ctx.registry.metrics | sort(attribute='name') %}
+| `{{ metric.name }}` | {{ 'Gauge' if metric.instrument == 'gauge' else 'Monotonic Sum (' ~ metric.annotations.temporality ~ ')' }} | `{{ metric.annotations.value_type }}` | `{{ metric.unit }}` | {{ attributes(metric.attributes) }} | {{ description(metric) }} |
+{% endfor %}
+
+## Logs
+
+{% for group in ctx.registry.attribute_groups | sort(attribute='id') %}
+### Unified container log
+
+{{ description(group) }}
+
+Attributes: {{ attributes(group.attributes) }}.
+
+{% endfor %}
+### SystemEvent records
+
+The Dispatcharr type maps to the OTLP `eventName`. Trace and span IDs are OTLP log fields
+when event correlation is available. Unstructured text is scrubbed before export; provider
+credentials and authorisation headers must not enter telemetry.
+
+| Dispatcharr type | OTLP event name | Attributes | Meaning |
+| --- | --- | --- | --- |
+{% for event in ctx.registry.events | sort(attribute='annotations.system_event_type') %}
+| `{{ event.annotations.system_event_type }}` | `{{ event.name }}` | {{ attributes(event.attributes) }} | {{ description(event) }} |
+{% endfor %}
+
+## Traces
+
+Playback uses a channel session with child spans for clients and failovers. Ingestion, VOD
+and DVR events also produce spans. Optional in-process Django and Celery spans use the same
+resource as event-derived spans; the Celery hooks propagate trace context across processes.
+
+| Span name | Kind | Source | Attributes | Meaning |
+| --- | --- | --- | --- | --- |
+{% for span in ctx.registry.spans | sort(attribute='type') %}
+{% set span_events = (span.annotations | default({})).span_events | default([]) %}
+| `{{ span.name.templates[0].pattern }}` | `{{ span.kind }}` | {{ 'Opt-in hook' if span.requirement_level == 'opt_in' else 'SystemEvent' }} | {{ attributes(span.attributes) }} | {{ description(span) }}{% if span_events %} Span events: {% for event in span_events %}`{{ event }}`{{ ', ' if not loop.last }}{% endfor %}.{% endif %} |
+{% endfor %}
+
+## Dispatcharr attribute keys
+
+| Key | Value type or known values | Meaning |
+| --- | --- | --- |
+{% for attr in ctx.registry.attributes | sort(attribute='key') %}
+| `{{ attr.key }}` | {% if attr.type is string %}`{{ attr.type }}`{% else %}{% for member in attr.type.members | sort(attribute='id') %}`{{ member.value }}`{{ ', ' if not loop.last }}{% endfor %}{% endif %} | {{ description(attr) }} |
+{% endfor %}
+
+## Migrating from `dispatcharr_exporter` v3.4.0
+
+Use the OTLP names and dimensions below, not the names a particular Prometheus receiver may
+derive from them. Select bitrate and transfer-rate variants using their `kind` attribute.
+Sum M3U account counts across status values for the old total. The old active-account total
+is not exported separately from refresh status.
+Speed test bandwidth combines download and upload using `dispatcharr.speedtest.direction`
+and converts Mbps to bit/s. Idle ping and jitter use `dispatcharr.speedtest.latency.kind`
+and convert milliseconds to seconds. Stream transfer uses bytes rather than megabytes.
+Server information retains display name, country and ISP, not the host or location labels.
+
+| Legacy metric | OTLP metric or replacement |
+| --- | --- |
+{% for metric in ctx.registry.metrics | sort(attribute='name') %}
+{% for legacy in metric.annotations.legacy_metrics | sort %}
+| `{{ legacy }}` | `{{ metric.name }}` |
+{% endfor %}
+{% endfor %}
+| `dispatcharr_stream_channel_number` | Attribute `dispatcharr.channel.number` on stream metrics. |
+| `dispatcharr_stream_id` | Attribute `dispatcharr.stream.id` on logs and spans, not a metric dimension. |
+| `dispatcharr_stream_programming` | No replacement metric. Programme titles would cause high series churn. |
+| `dispatcharr_exporter_port` | Not exported. |
+| `dispatcharr_exporter_settings_info` | Not exported. |
+| `dispatcharr_speedtest_packet_loss_percent` | Not in the supported speed test schema. |
+| `dispatcharr_speedtest_download_latency_ms` | Not in the supported speed test schema. |
+| `dispatcharr_speedtest_upload_latency_ms` | Not in the supported speed test schema. |

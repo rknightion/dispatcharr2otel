@@ -11,6 +11,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 INIT_VERSION_RE = re.compile(r'^__version__\s*=\s*"([^"]+)"', re.MULTILINE)
+SCHEMA_URL_RE = re.compile(
+    r"^schema_url:[ \t]*https://[^\s#]+/([^/\s#]+)[ \t]+"
+    r"# x-release-please-version[ \t]*$",
+    re.MULTILINE,
+)
 
 
 def read_versions(root: Path = ROOT) -> dict[str, str]:
@@ -25,7 +30,16 @@ def read_versions(root: Path = ROOT) -> dict[str, str]:
     if init_match is None:
         raise ValueError("Could not locate __version__ in dispatcharr2otel/__init__.py")
 
+    manifest_path = "registry/manifest.yaml"
+    manifest = (root / manifest_path).read_text(encoding="utf-8")
+    schema_versions = SCHEMA_URL_RE.findall(manifest)
+    if len(schema_versions) != 1:
+        raise ValueError(
+            f"Expected one top-level schema_url with a release marker in {manifest_path}"
+        )
+
     return {
+        manifest_path: schema_versions[0],
         "pyproject.toml": str(pyproject["project"]["version"]),
         "dispatcharr2otel/plugin.json": str(plugin_json["version"]),
         "dispatcharr2otel/__init__.py": init_match.group(1),
@@ -34,7 +48,11 @@ def read_versions(root: Path = ROOT) -> dict[str, str]:
 
 
 def main() -> int:
-    versions = read_versions()
+    try:
+        versions = read_versions()
+    except (OSError, ValueError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
     unique = set(versions.values())
     if len(unique) != 1:
         print("Version mismatch across tracked manifests:", file=sys.stderr)

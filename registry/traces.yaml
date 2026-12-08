@@ -1,0 +1,151 @@
+file_format: definition/2
+
+attribute_groups:
+  - id: dispatcharr.span.celery
+    visibility: internal
+    attributes:
+      - ref: messaging.system
+        requirement_level: required
+        examples: [celery]
+        note: Celery is the messaging system.
+      - ref: messaging.destination.name
+      - ref: dispatcharr.celery.task.name
+      - ref: error.type
+spans:
+  - type: dispatcharr.channel.session
+    kind: server
+    name: {templates: [dispatcharr.channel.session]}
+    stability: development
+    brief: Playback session derived from a channel's SystemEvents.
+    note: >-
+      Started by channel start or the first mid-stream event. Ends on channel stop,
+      when reconciled absent, or at leader handoff.
+    annotations:
+      span_events:
+        - dispatcharr.stream.switch
+        - dispatcharr.channel.failover
+        - dispatcharr.channel.buffering
+        - dispatcharr.channel.reconnect
+        - dispatcharr.channel.error
+    attributes:
+      - ref_group: dispatcharr.event.stream
+      - ref: dispatcharr.session.close_reason
+      - ref: error.type
+  - type: dispatcharr.client.session
+    kind: internal
+    name: {templates: [dispatcharr.client.session]}
+    stability: development
+    brief: Client connection span under the channel session, emitted on disconnect.
+    attributes:
+      - ref_group: dispatcharr.event.client
+      - ref: dispatcharr.stream.id
+      - ref: dispatcharr.client.bytes_sent
+  - type: dispatcharr.stream.failover
+    kind: internal
+    name: {templates: [dispatcharr.stream.failover]}
+    stability: development
+    brief: Atomic child span for a failover or channel error during playback.
+    note: Sets span error status and records error.type.
+    attributes:
+      - ref_group: dispatcharr.event.stream
+      - ref: dispatcharr.stream.previous.id
+      - ref: dispatcharr.event.reason
+      - ref: dispatcharr.event.duration
+      - ref: error.type
+  - type: dispatcharr.m3u.refresh
+    kind: internal
+    name: {templates: [dispatcharr.m3u.refresh]}
+    stability: development
+    brief: Refresh of an M3U account, timed using the event's elapsed duration.
+    attributes: [{ref_group: dispatcharr.event.m3u.refresh}]
+  - type: dispatcharr.m3u.error
+    kind: internal
+    name: {templates: [dispatcharr.m3u.error]}
+    stability: development
+    brief: Failed M3U refresh reported by a SystemEvent.
+    attributes: [{ref: dispatcharr.m3u.account.name}, {ref: error.type}]
+  - type: dispatcharr.m3u.download
+    kind: internal
+    name: {templates: [dispatcharr.m3u.download]}
+    stability: development
+    brief: M3U download reported by a SystemEvent.
+    attributes: [{ref_group: dispatcharr.event.download}]
+  - type: dispatcharr.epg.refresh
+    kind: internal
+    name: {templates: [dispatcharr.epg.refresh]}
+    stability: development
+    brief: Programme guide refresh reported by a SystemEvent.
+    attributes: [{ref_group: dispatcharr.event.epg.refresh}]
+  - type: dispatcharr.epg.error
+    kind: internal
+    name: {templates: [dispatcharr.epg.error]}
+    stability: development
+    brief: Failed programme guide refresh reported by a SystemEvent.
+    attributes: [{ref: dispatcharr.epg.source.name}, {ref: error.type}]
+  - type: dispatcharr.epg.download
+    kind: internal
+    name: {templates: [dispatcharr.epg.download]}
+    stability: development
+    brief: Programme guide download reported by a SystemEvent.
+    attributes: [{ref_group: dispatcharr.event.download}]
+  - type: dispatcharr.vod.start
+    kind: internal
+    name: {templates: [dispatcharr.vod.start]}
+    stability: development
+    brief: Video-on-demand start reported by a SystemEvent.
+    attributes: [{ref_group: dispatcharr.event.vod}]
+  - type: dispatcharr.vod.stop
+    kind: internal
+    name: {templates: [dispatcharr.vod.stop]}
+    stability: development
+    brief: Video-on-demand stop reported by a SystemEvent.
+    attributes: [{ref_group: dispatcharr.event.vod}]
+  - type: dispatcharr.recording.start
+    kind: internal
+    name: {templates: [dispatcharr.recording.start]}
+    stability: development
+    brief: DVR recording start reported by a SystemEvent.
+    attributes: [{ref_group: dispatcharr.event.recording.start}]
+  - type: dispatcharr.recording.end
+    kind: internal
+    name: {templates: [dispatcharr.recording.end]}
+    stability: development
+    brief: DVR recording end reported by a SystemEvent.
+    attributes: [{ref_group: dispatcharr.event.recording.end}]
+  - type: dispatcharr.django.request
+    kind: server
+    name: {templates: [dispatcharr.django.request]}
+    stability: development
+    requirement_level: opt_in
+    brief: HTTP request observed by the optional Django lifecycle hooks.
+    note: Record the scrubbed path without query strings, not a guessed route or status code.
+    attributes:
+      - ref: http.request.method
+      - ref: url.path
+      - ref: error.type
+  - type: dispatcharr.celery.publish
+    kind: producer
+    name: {templates: [dispatcharr.celery.publish]}
+    stability: development
+    requirement_level: opt_in
+    brief: Task publication observed by the optional Celery hooks.
+    note: Propagates W3C trace context in task headers.
+    attributes:
+      - ref_group: dispatcharr.span.celery
+      - ref: messaging.operation.type
+        requirement_level: required
+        examples: [publish]
+        note: The operation is publish.
+  - type: dispatcharr.celery.process
+    kind: consumer
+    name: {templates: [dispatcharr.celery.process]}
+    stability: development
+    requirement_level: opt_in
+    brief: Task execution observed by the optional Celery hooks.
+    note: Continues the W3C trace context from task headers when available.
+    attributes:
+      - ref_group: dispatcharr.span.celery
+      - ref: messaging.operation.type
+        requirement_level: required
+        examples: [process]
+        note: The operation is process.

@@ -87,6 +87,32 @@ jobs:
           uv run --locked --python 3.13 python tools/build_zip.py --check
           uv run --locked --python 3.13 pytest
 
+  semconv:
+    name: semconv
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up just
+        uses: rknightion/.github/.github/actions/setup-just@811bf676f938740426a100c26e336238387dfb0d # v1.47.0
+
+      - name: Cache Weaver CLI
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tools/weaver
+          key: semconv-weaver-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/weaver_checksums.json') }}
+
+      - name: Verify or install Weaver
+        run: just setup-weaver < /dev/null
+
+      - name: Validate the registry and generated files
+        run: just check-semconv < /dev/null
+
   actionlint:
     permissions:
       contents: read
@@ -112,7 +138,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
-    needs: [changes, gate, runtime-py313, actionlint, privacy-sweep, zizmor]
+    needs: [changes, gate, runtime-py313, semconv, actionlint, privacy-sweep, zizmor]
     permissions:
       contents: read
       pull-requests: read
@@ -125,19 +151,25 @@ jobs:
           echo "A required job failed or was cancelled: ${RESULTS}"
           exit 1
 
-      - name: Fail if an application suite was skipped without a verdict
+      - name: Fail if a required suite was skipped without a verdict
         env:
           CHANGES: ${{ needs.changes.result }}
           APP: ${{ needs.changes.outputs.app }}
-          SUITES: ${{ needs.gate.result }} ${{ needs.runtime-py313.result }}
+          SUITES: >-
+            gate=${{ needs.gate.result }}
+            runtime-py313=${{ needs.runtime-py313.result }}
+            semconv=${{ needs.semconv.result }}
         run: |
           if [[ "$CHANGES" != success || ( "$APP" != true && "$APP" != false ) ]]; then
             echo "::error::changes gave no verdict (result $CHANGES, app '$APP')"
             exit 1
           fi
-          for result in $SUITES; do
-            if [[ "$APP" == true && "$result" != success ]]; then
-              echo "::error::an application suite had to run, and ended $result"
+          read -r -a suites <<< "$SUITES"
+          for suite in "${suites[@]}"; do
+            job=${suite%%=*}
+            result=${suite#*=}
+            if [[ ( "$APP" == true || "$job" == semconv ) && "$result" != success ]]; then
+              echo "::error::$job had to pass, and ended '${result:-missing}'"
               exit 1
             fi
           done

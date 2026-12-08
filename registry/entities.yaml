@@ -1,0 +1,30 @@
+file_format: definition/2
+
+entities:
+  - type: dispatcharr
+    stability: development
+    brief: Dispatcharr instance that emitted the telemetry.
+    identity:
+      - ref: service.name
+      - ref: service.instance.id
+    description:
+      - ref: service.version
+        requirement_level: required
+        note: Version of Dispatcharr itself.
+      - ref: service.namespace
+        requirement_level: opt_in
+      - ref: deployment.environment.name
+        requirement_level: required
+        note: Defaults to production.
+      - ref: host.name
+        requirement_level: opt_in
+        note: Omitted by default to avoid ephemeral container identifiers.
+      - ref: telemetry.sdk.name
+        requirement_level: required
+        examples: [dispatcharr2otel]
+      - ref: telemetry.sdk.version
+        requirement_level: required
+        note: Version of the dispatcharr2otel plugin.
+      - ref: telemetry.sdk.language
+        requirement_level: required
+        examples: [python]
