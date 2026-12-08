@@ -183,7 +183,7 @@ def _metric_group(series: MetricSeries) -> _MetricGroup:
     metadata = _text(1, series.name) + _text(2, series.description) + _text(3, series.unit)
     if series.kind == "gauge":
         return _MetricGroup(metadata, 5, b"")
-    return _MetricGroup(metadata, 7, _uint(2, 2) + _uint(3, int(series.is_monotonic)))
+    return _MetricGroup(metadata, 7, _uint(2, 1) + _uint(3, int(series.is_monotonic)))
 
 
 def _log(record: LogRecordData) -> bytes:
