@@ -59,7 +59,12 @@ class Plugin:
     def run(self, action: str, params: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
         """Handle manual UI actions."""
         del params
-        settings = self._read_settings(context)
+        if action not in ("test_connection", "capture_profile"):
+            return {"status": "error", "message": "Unknown plugin action."}
+        try:
+            settings = self._read_settings(context)
+        except Exception:  # noqa: BLE001 - Convert Dispatcharr getter errors to a safe UI result.
+            return {"status": "error", "message": "Could not read current plugin settings."}
 
         if action == "test_connection":
             endpoint = str(settings.get("otlp_endpoint") or "").strip()
@@ -70,21 +75,15 @@ class Plugin:
                 }
             return {
                 "status": "partial",
-                "message": (
-                    "OTLP transport is scaffolded and pending implementation; "
-                    f"configured endpoint: {endpoint}"
-                ),
+                "message": "OTLP endpoint is configured; runtime wiring is pending.",
             }
 
-        if action == "capture_profile":
-            if not bool(settings.get("enable_on_demand_profiles", False)):
-                return {
-                    "status": "error",
-                    "message": "Enable on-demand diagnostic profiles in plugin settings first.",
-                }
-            return profiles.capture_on_demand(settings)
-
-        return {"status": "error", "message": f"Unknown action: {action}"}
+        if not bool(settings.get("enable_on_demand_profiles", False)):
+            return {
+                "status": "error",
+                "message": "Enable on-demand diagnostic profiles in plugin settings first.",
+            }
+        return profiles.capture_on_demand(settings)
 
     def _run_service(self, stop_event: Any, context: dict[str, Any]) -> None:
         """Leader-elected background telemetry loop (scaffold)."""
@@ -100,10 +99,11 @@ class Plugin:
                 if bool(settings.get("enable_traces", True)):
                     traces.poll_once(settings)
                 stop_event.wait(interval)
-        except Exception:
+        except Exception:  # noqa: BLE001 - Do not disclose settings or exceptions from the host.
+            message = "dispatcharr2otel leader service stopped with an error"
             if logger is not None:
-                logger.exception("dispatcharr2otel leader service stopped with an error")
-            raise
+                logger.error(message)
+            raise RuntimeError(message) from None
         finally:
             self._running = False
 

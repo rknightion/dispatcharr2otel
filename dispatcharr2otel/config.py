@@ -1,0 +1,271 @@
+"""Parse Dispatcharr settings without exposing operator inputs in diagnostics."""
+
+from __future__ import annotations
+
+import math
+import os
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from ipaddress import ip_address
+from types import MappingProxyType
+from typing import Any, Literal
+from urllib.parse import unquote, urlsplit
+
+from . import __version__
+from . import _semconv as sem
+
+ClientIdentityMode = Literal["device_and_app", "channel_aggregate", "full_client_id"]
+
+_HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+_HEADER_VALUE = re.compile(r"[\t\x20-\x7e\x80-\xff]*")
+_BAD_ESCAPE = re.compile(r"%(?![0-9a-fA-F]{2})")
+_RESERVED_HEADERS = frozenset(
+    {
+        "accept-encoding",
+        "connection",
+        "content-encoding",
+        "content-length",
+        "content-type",
+        "expect",
+        "host",
+        "proxy-authorization",
+        "proxy-connection",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+    }
+)
+
+
+@dataclass(frozen=True, repr=False)
+class RuntimeConfig:
+    """Current settings; comparisons include secrets, but repr does not."""
+
+    otlp_endpoint: str = ""
+    otlp_headers: tuple[tuple[str, str], ...] = ()
+    otlp_compression: Literal["gzip", "none"] = "gzip"
+    otlp_ca_bundle: str = ""
+    export_timeout_seconds: float = 2.0
+    service_name: str = "dispatcharr"
+    service_namespace: str = ""
+    service_instance_id: str = ""
+    deployment_environment: str = "production"
+    host_name: str = ""
+    enable_metrics: bool = True
+    metrics_interval_seconds: float = 15.0
+    enable_logs: bool = True
+    log_poll_interval_seconds: float = 5.0
+    start_from_end: bool = True
+    enable_traces: bool = True
+    enable_inprocess_traces: bool = False
+    include_m3u_stats: bool = True
+    include_epg_stats: bool = True
+    include_plugin_stats: bool = True
+    include_client_stats: bool = True
+    include_channel_info: bool = False
+    include_user_stats: bool = False
+    include_source_urls: bool = False
+    include_integration_packet_slapper: bool = False
+    include_integration_stream_usage: bool = False
+    client_identity_mode: ClientIdentityMode = "device_and_app"
+    include_client_ip: bool = True
+    resolve_client_hostnames: bool = False
+    client_device_map: Mapping[str, str] = field(default_factory=dict)
+    validation_error: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "client_device_map", MappingProxyType(dict(self.client_device_map))
+        )
+
+    def resource_attributes(
+        self, *, dispatcharr_version: str, instance_id: str
+    ) -> tuple[tuple[str, str], ...]:
+        """Build resource attributes, taking the fallback instance ID from durable state."""
+        return tuple(
+            (key, value)
+            for key, value in (
+                (sem.ATTR_SERVICE_NAME, self.service_name),
+                (sem.ATTR_SERVICE_VERSION, dispatcharr_version),
+                (sem.ATTR_SERVICE_NAMESPACE, self.service_namespace),
+                (sem.ATTR_SERVICE_INSTANCE_ID, self.service_instance_id or instance_id),
+                (sem.ATTR_DEPLOYMENT_ENVIRONMENT_NAME, self.deployment_environment),
+                (sem.ATTR_HOST_NAME, self.host_name),
+                (sem.ATTR_TELEMETRY_SDK_NAME, "dispatcharr2otel"),
+                (sem.ATTR_TELEMETRY_SDK_VERSION, __version__),
+                (sem.ATTR_TELEMETRY_SDK_LANGUAGE, "python"),
+            )
+            if value
+        )
+
+
+def _text(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _endpoint_error(endpoint: str) -> str | None:
+    if not endpoint:
+        return "Configure otlp_endpoint before exporting."
+    invalid = (
+        "otlp_endpoint must be an HTTP or HTTPS base URL without credentials, query or fragment."
+    )
+    if any(not 33 <= ord(char) <= 126 or char in "\\?#" for char in endpoint):
+        return invalid
+    if _BAD_ESCAPE.search(endpoint):
+        return invalid
+    try:
+        url = urlsplit(endpoint)
+        if (
+            url.scheme not in {"http", "https"}
+            or url.username is not None
+            or not url.hostname
+            or url.port == 0
+        ):
+            return invalid
+        if url.netloc.startswith("["):
+            # urlsplit validates the literal, but can accept junk after its closing bracket.
+            if re.fullmatch(r"\[[^\]]+\](?::[0-9]+)?", url.netloc) is None:
+                return invalid
+        elif re.fullmatch(r"[a-zA-Z0-9_.-]+(?::[0-9]+)?", url.netloc) is None:
+            return invalid
+    except ValueError:
+        return invalid
+    return None
+
+
+def _headers(raw: object) -> tuple[tuple[str, str], ...]:
+    if raw is None or raw == "":
+        return ()
+    if not isinstance(raw, str) or "\r" in raw or "\n" in raw:
+        raise ValueError
+    headers: dict[str, str] = {}
+    for pair in raw.split(","):
+        if _BAD_ESCAPE.search(pair):
+            raise ValueError
+        key, value = (unquote(part.strip(" \t"), encoding="latin-1") for part in pair.split("=", 1))
+        key = key.lower()
+        if (
+            not _HEADER_NAME.fullmatch(key)
+            or not _HEADER_VALUE.fullmatch(value)
+            or key in _RESERVED_HEADERS
+            or key in headers
+        ):
+            raise ValueError
+        headers[key] = value
+    return tuple(sorted(headers.items()))
+
+
+def _number(value: object, default: float, low: float, high: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return default
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return default
+    return default if math.isnan(number) else max(low, min(high, number))
+
+
+def _device_map(value: object) -> dict[str, str]:
+    result: dict[str, str] = {}
+    if isinstance(value, list):
+        for row in value:
+            if not isinstance(row, dict):
+                continue
+            ip, device = _text(row.get("ip")), _text(row.get("device_name"))
+            if ip and device:
+                try:
+                    result[str(ip_address(ip))] = device
+                except ValueError:
+                    continue  # An incomplete or invalid row does not disable export.
+    return result
+
+
+def parse_settings(context: Mapping[str, Any]) -> RuntimeConfig:
+    """Read current settings, falling back to the discovery snapshot if unavailable."""
+    getter = context.get("get_settings")
+    raw = None
+    if callable(getter):
+        try:
+            raw = getter()
+        except Exception:  # noqa: BLE001 - Dispatcharr getter errors can carry settings or DB data.
+            # The database-backed getter can fail once the plugin is deleted.
+            return RuntimeConfig(validation_error="Could not read current plugin settings.")
+    if not isinstance(raw, Mapping):
+        raw = context.get("settings")
+    settings: Mapping[str, Any] = raw if isinstance(raw, Mapping) else {}
+
+    def flag(name: str, *, default: bool = True) -> bool:
+        value = settings.get(name)
+        return value if isinstance(value, bool) else default
+
+    endpoint = _text(settings.get("otlp_endpoint"))
+    raw_endpoint = settings.get("otlp_endpoint")
+    error = _endpoint_error(endpoint)
+    if isinstance(raw_endpoint, str) and any(ord(char) < 32 for char in raw_endpoint):
+        error = "otlp_endpoint contains an invalid character."
+    try:
+        headers = _headers(settings.get("otlp_headers"))
+    except ValueError:
+        error = error or "otlp_headers must contain valid, unique key=value headers."
+        headers = ()
+
+    ca_bundle = _text(settings.get("otlp_ca_bundle"))
+    if ca_bundle:
+        data_dir = context.get("data_dir")
+        try:
+            if "\x00" in ca_bundle:
+                raise ValueError
+            if not os.path.isabs(ca_bundle):
+                if not data_dir:
+                    raise ValueError
+                base = os.path.abspath(data_dir)
+                ca_bundle = os.path.abspath(os.path.join(base, ca_bundle))
+                if os.path.commonpath((base, ca_bundle)) != base:
+                    raise ValueError
+        except (TypeError, ValueError, OSError):
+            error = error or "otlp_ca_bundle must be an absolute path or a file under data_dir."
+            ca_bundle = ""
+
+    environment = _text(settings.get("deployment_environment"))
+    mode = settings.get("client_identity_mode")
+    return RuntimeConfig(
+        otlp_endpoint=endpoint,
+        otlp_headers=headers,
+        otlp_compression="none" if settings.get("otlp_compression") == "none" else "gzip",
+        otlp_ca_bundle=ca_bundle,
+        export_timeout_seconds=_number(settings.get("export_timeout_seconds"), 2.0, 1.0, 2.5),
+        service_name=_text(settings.get("service_name")) or "dispatcharr",
+        service_namespace=_text(settings.get("service_namespace")),
+        service_instance_id=_text(settings.get("service_instance_id")),
+        deployment_environment=environment
+        if environment in {"production", "staging", "development", "test"}
+        else "production",
+        host_name=_text(settings.get("host_name")),
+        enable_metrics=flag("enable_metrics"),
+        metrics_interval_seconds=_number(settings.get("metrics_interval_seconds"), 15.0, 5, 300),
+        enable_logs=flag("enable_logs"),
+        log_poll_interval_seconds=_number(settings.get("log_poll_interval_seconds"), 5.0, 2, 60),
+        start_from_end=flag("start_from_end"),
+        enable_traces=flag("enable_traces"),
+        enable_inprocess_traces=flag("enable_inprocess_traces", default=False),
+        include_m3u_stats=flag("include_m3u_stats"),
+        include_epg_stats=flag("include_epg_stats"),
+        include_plugin_stats=flag("include_plugin_stats"),
+        include_client_stats=flag("include_client_stats"),
+        include_channel_info=flag("include_channel_info", default=False),
+        include_user_stats=flag("include_user_stats", default=False),
+        include_source_urls=flag("include_source_urls", default=False),
+        include_integration_packet_slapper=flag(
+            "include_integration_packet_slapper", default=False
+        ),
+        include_integration_stream_usage=flag("include_integration_stream_usage", default=False),
+        client_identity_mode=mode
+        if mode in ("channel_aggregate", "full_client_id")
+        else "device_and_app",
+        include_client_ip=flag("include_client_ip"),
+        resolve_client_hostnames=flag("resolve_client_hostnames", default=False),
+        client_device_map=_device_map(settings.get("client_device_map")),
+        validation_error=error,
+    )

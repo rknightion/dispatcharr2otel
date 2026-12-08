@@ -1,0 +1,304 @@
+"""Settings, secret-safe diagnostics and durable state on a scratch filesystem."""
+
+from __future__ import annotations
+
+import builtins
+import json
+import os
+import re
+from dataclasses import fields, replace
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import UUID
+
+import pytest
+
+from dispatcharr2otel import Plugin, __version__, _dispatcharr
+from dispatcharr2otel.config import RuntimeConfig, parse_settings
+from dispatcharr2otel.otlp import test_connection as probe_connection
+from dispatcharr2otel.state import StateStore
+
+_ENDPOINT = "https://collector.example/otlp"
+
+
+def test_manifest_settings_and_runtime_defaults_agree() -> None:
+    plugin = Plugin()
+    manifest = {item["id"]: item for item in plugin.fields if item["type"] != "section"}
+    config = parse_settings({})
+    assert manifest.keys() == {field.name for field in fields(config)} - {"validation_error"}
+    for name, item in manifest.items():
+        default = getattr(config, name)
+        if name == "client_device_map":
+            assert item["default"] == [] and default == {}
+            assert [(col["id"], col["type"]) for col in item["columns"]] == [
+                ("ip", "string"),
+                ("device_name", "string"),
+            ]
+        elif name == "otlp_headers":
+            assert item["input_type"] == "password" and item["default"] == "" and not default
+        else:
+            assert item["default"] == default
+    assert manifest["otlp_ca_bundle"]["accept"] == ".pem,.crt"
+    assert manifest["client_identity_mode"]["default"] == "device_and_app"
+    assert {option["value"] for option in manifest["client_identity_mode"]["options"]} == {
+        "device_and_app",
+        "channel_aggregate",
+        "full_client_id",
+    }
+    assert [action["id"] for action in plugin.actions] == ["test_connection"]
+
+
+def test_parse_getter_settings_and_resource_identity(tmp_path: Path) -> None:
+    context = {
+        "settings": {"otlp_endpoint": "stale-value"},
+        "get_settings": lambda: {
+            "otlp_endpoint": _ENDPOINT + "/",
+            "otlp_headers": "Authorization=Basic c3ludGhldGljIQ==,X-Options=a%2Cb+c",
+            "otlp_ca_bundle": "certificates/synthetic.pem",
+            "otlp_compression": "none",
+            "client_identity_mode": "channel_aggregate",
+            "client_device_map": [
+                {"ip": "2001:0db8::1", "device_name": "Example device"},
+                {"ip": "192.0.2.1", "device_name": "Old name"},
+                {"ip": "192.0.2.1", "device_name": "New name"},
+                {"ip": "not-an-ip", "device_name": "Invalid row"},
+            ],
+            "service_name": "  ",
+            "service_namespace": "example",
+            "enable_metrics": False,
+            "deployment_environment": "test",
+        },
+        "data_dir": tmp_path,
+    }
+    config = parse_settings(context)
+    assert config.validation_error is None
+    assert config.otlp_endpoint == _ENDPOINT + "/"
+    assert config.otlp_headers == (
+        ("authorization", "Basic c3ludGhldGljIQ=="),
+        ("x-options", "a,b+c"),
+    )
+    assert config.otlp_ca_bundle == str(tmp_path / "certificates" / "synthetic.pem")
+    assert config.otlp_compression == "none"
+    assert config.client_identity_mode == "channel_aggregate"
+    assert config.client_device_map == {"2001:db8::1": "Example device", "192.0.2.1": "New name"}
+    assert not config.enable_metrics
+
+    assert dict(
+        config.resource_attributes(dispatcharr_version="0.34.1", instance_id="fallback")
+    ) == {
+        "service.name": "dispatcharr",
+        "service.version": "0.34.1",
+        "service.namespace": "example",
+        "service.instance.id": "fallback",
+        "deployment.environment.name": "test",
+        "telemetry.sdk.name": "dispatcharr2otel",
+        "telemetry.sdk.version": __version__,
+        "telemetry.sdk.language": "python",
+    }
+    override = replace(config, service_instance_id="Override", host_name="synthetic-host")
+    attrs = dict(override.resource_attributes(dispatcharr_version="0.34.1", instance_id="fallback"))
+    assert (attrs["service.instance.id"], attrs["host.name"]) == ("Override", "synthetic-host")
+    assert "c3ludGhldGljIQ==" not in repr(config)
+    assert _ENDPOINT not in repr(config)
+    assert "synthetic.pem" not in repr(config)
+
+
+@pytest.mark.parametrize(
+    ("value", "timeout", "metrics", "logs"),
+    [
+        ("0.25", 1.0, 5.0, 2.0),
+        (15_000, 2.5, 300.0, 60.0),
+        (float("nan"), 2.0, 15.0, 5.0),
+        (True, 2.0, 15.0, 5.0),
+    ],
+)
+def test_intervals_are_clamped_using_snapshot(
+    value: object, timeout: float, metrics: float, logs: float
+) -> None:
+    config = parse_settings(
+        {
+            "get_settings": lambda: None,
+            "settings": {
+                "otlp_endpoint": _ENDPOINT,
+                "export_timeout_seconds": value,
+                "metrics_interval_seconds": value,
+                "log_poll_interval_seconds": value,
+            },
+        }
+    )
+    assert config.validation_error is None
+    assert (
+        config.export_timeout_seconds,
+        config.metrics_interval_seconds,
+        config.log_poll_interval_seconds,
+    ) == (timeout, metrics, logs)
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "ftp://collector.example/endpoint-canary",
+        "https:///endpoint-canary",
+        "https://collector.example:98765/endpoint-canary",
+        "https://[v1.invalid]junk/endpoint-canary",
+        "https://endpoint-canary@collector.example",
+        "https://collector.example/?token=endpoint-canary",
+        "https://collector.example/#endpoint-canary",
+        "https://collector.example/\nendpoint-canary",
+    ],
+)
+def test_invalid_endpoints_are_not_raised_or_echoed(endpoint: str) -> None:
+    config = parse_settings({"settings": {"otlp_endpoint": endpoint}})
+    assert config.validation_error and "otlp_endpoint" in config.validation_error
+    assert probe_connection(config) == {"status": "error", "message": config.validation_error}
+    assert "endpoint-canary" not in config.validation_error
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        "Authorization=header-canary\r\nInjected: value",
+        "Authorization=header-canary%0d%0ainjected",
+        "X%0AExtra=header-canary",
+        "X-Extra=header-canary%00",
+        "Bad Space=header-canary",
+        "Authorization=header-canary,AUTHORIZATION=again",
+        "Content-Length=header-canary",
+        "header-canary",
+    ],
+)
+def test_unsafe_headers_are_rejected_without_leaking(headers: str) -> None:
+    config = parse_settings({"settings": {"otlp_endpoint": _ENDPOINT, "otlp_headers": headers}})
+    assert config.validation_error and "otlp_headers" in config.validation_error
+    assert not config.otlp_headers
+    assert "header-canary" not in str(probe_connection(config))
+
+
+def test_missing_data_dir_rejects_relative_ca_and_getter_error_is_safe() -> None:
+    ca = parse_settings(
+        {"settings": {"otlp_endpoint": _ENDPOINT, "otlp_ca_bundle": "ca-canary.pem"}}
+    )
+    assert not ca.otlp_ca_bundle
+    assert ca.validation_error and "otlp_ca_bundle" in ca.validation_error
+    assert "ca-canary.pem" not in str(probe_connection(ca))
+
+    def broken_getter() -> RuntimeConfig:
+        raise ValueError("settings-error-canary")
+
+    context = {"get_settings": broken_getter, "settings": {"otlp_endpoint": _ENDPOINT}}
+    config = parse_settings(context)
+    assert config.validation_error
+    public = (probe_connection(config), Plugin().run("test_connection", {}, context))
+    assert all(result["status"] == "error" for result in public)
+    assert "settings-error-canary" not in str(public)
+
+
+def test_plugin_actions_do_not_echo_operator_inputs() -> None:
+    plugin = Plugin()
+    context = {"settings": {"otlp_endpoint": "ftp://collector.example/endpoint-canary"}}
+    configured = plugin.run("test_connection", {}, context)
+    unknown = plugin.run("action-canary", {}, context)
+    assert "endpoint-canary" not in str(configured)
+    assert unknown["status"] == "error" and "action-canary" not in str(unknown)
+
+
+def test_state_replaces_atomically_and_keeps_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    context = {"data_dir": tmp_path}
+    store = StateStore(context)
+    initial = store.load()
+    state_path = tmp_path / "state.json"
+    assert UUID(initial.instance_id).version == 4
+    assert StateStore(context).load() == initial
+    updated = replace(initial, log_inode=90, log_offset=123, last_system_event_id=42)
+    real_replace = os.replace
+    observed_names: list[str] = []
+
+    def inspect_replace(source: str, dest: str) -> None:
+        temporary = Path(source)
+        assert Path(dest) == state_path
+        assert temporary.parent == tmp_path
+        assert re.fullmatch(rf"state\.json\.{os.getpid()}\.[0-9a-f]{{32}}\.tmp", temporary.name)
+        old = json.loads(state_path.read_text(encoding="utf-8"))
+        new = json.loads(temporary.read_text(encoding="utf-8"))
+        assert (old["log_offset"], new["log_offset"], new["instance_id"]) == (
+            0,
+            123,
+            initial.instance_id,
+        )
+        observed_names.append(temporary.name)
+        real_replace(source, dest)
+
+    monkeypatch.setattr(os, "replace", inspect_replace)
+    assert store.save(updated)
+    assert len(observed_names) == 1
+    assert StateStore(context).load() == updated
+    assert list(tmp_path.iterdir()) == [state_path]
+
+
+def test_failed_replace_keeps_previous_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    context = {"data_dir": tmp_path}
+    store = StateStore(context)
+    initial = store.load()
+
+    def interrupted_replace(source: str, dest: str) -> None:
+        assert Path(source).is_file() and Path(dest).is_file()
+        raise OSError("synthetic-replace-canary")
+
+    monkeypatch.setattr(os, "replace", interrupted_replace)
+    assert not store.save(replace(initial, log_inode=10, log_offset=100))
+    assert StateStore(context).load() == store.load() == initial
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["state.json"]
+
+
+def test_corrupt_and_future_state_recover_without_overwriting_future_state(tmp_path: Path) -> None:
+    state_path = tmp_path / "state.json"
+    state_path.write_bytes(b"\xff{broken")
+    context = {"data_dir": tmp_path}
+    recovered = StateStore(context).load()
+    assert recovered.log_inode is None and recovered.log_offset == 0
+    assert recovered.last_system_event_id is None
+    assert StateStore(context).load() == recovered
+
+    future = b'{"schema_version":2,"new_field":123}'
+    state_path.write_bytes(future)
+    store = StateStore(context)
+    assert not store.save(replace(store.load(), log_inode=123))
+    assert state_path.read_bytes() == future
+
+
+def test_missing_data_dir_stays_in_memory() -> None:
+    store = StateStore({})
+    initial = store.load()
+    advanced = replace(initial, last_system_event_id=0)
+    assert not store.save(advanced)
+    assert store.load() == advanced
+
+
+@pytest.mark.parametrize("live_available", [True, False])
+def test_adapter_keeps_proxy_prefix_paired_with_its_field_constants(
+    monkeypatch: pytest.MonkeyPatch, live_available: bool
+) -> None:
+    original_import = builtins.__import__
+    live_path = "apps.proxy.live_proxy.constants"
+    legacy_path = "apps.proxy.ts_proxy.constants"
+    live = SimpleNamespace(ChannelMetadataField=SimpleNamespace(STREAM_ID="live-field"))
+    legacy = SimpleNamespace(ChannelMetadataField=SimpleNamespace(STREAM_ID="legacy-field"))
+
+    def runtime_import(name, *args, **kwargs):
+        if name == live_path:
+            if live_available:
+                return live
+            raise ModuleNotFoundError(name=live_path)
+        if name == legacy_path:
+            return legacy
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", runtime_import)
+    metadata = _dispatcharr.load_channel_metadata()
+    assert (metadata.prefix, metadata.fields.STREAM_ID) == (
+        ("live", "live-field") if live_available else ("ts_proxy", "legacy-field")
+    )

@@ -1,0 +1,569 @@
+"""OTLP/protobuf conformance fixtures and HTTP boundary tests on loopback."""
+
+from __future__ import annotations
+
+import builtins
+import gzip
+from collections import deque
+from collections.abc import Iterator
+from dataclasses import dataclass, field, replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event, Thread
+from types import SimpleNamespace
+from typing import Any
+from urllib.error import URLError
+
+import pytest
+
+from dispatcharr2otel import __version__, _semconv, otlp
+from dispatcharr2otel.config import RuntimeConfig, parse_settings
+from dispatcharr2otel.otlp import (
+    ExportBatchStats,
+    ExportDropStats,
+    LogRecordData,
+    MetricDataPoint,
+    MetricSeries,
+    OtlpHttpExporter,
+    SpanData,
+    SpanEventData,
+    encode_logs_request,
+    encode_metrics_request,
+    encode_traces_request,
+)
+from dispatcharr2otel.otlp import (
+    test_connection as probe_connection,
+)
+
+# libprotoc 35.1 --encode of the corresponding Export*ServiceRequest textproto
+# using opentelemetry-proto v1.10.0 (ca839c51f706f5d53bfb46f06c3e90c3af3a52c6):
+# https://github.com/open-telemetry/opentelemetry-proto/tree/ca839c51f706f5d53bfb46f06c3e90c3af3a52c6/opentelemetry/proto
+# The textproto values are the synthetic samples below, with scope.version omitted
+# so a plugin release does not require regenerating the fixtures.
+_METRICS_WIRE = bytes.fromhex(
+    "0ad5020a1f0a1d0a0c736572766963652e6e616d65120d0a0b64697370617463686172721296020a120a1064697370"
+    "61746368617272326f74656c12a5010a0f73796e7468657469632e67617567651207412067617567651a01312a85010a6f"
+    "19140000000000000021000000000000f43f3a120a0c746573742e626f6f6c65616e120210003a1b0a0c746573742e696e"
+    "7465676572120b1880ffffffffffffffff013a170a0a746573742e666c6f617412092100000000000000003a110a0b746573"
+    "742e737472696e6712020a000a1219140000000000000031f9ffffffffffffff123d0a0d73796e7468657469632e73756d"
+    "1205412073756d1a0242793a210a1b110a00000000000000191400000000000000310900000000000000100218011a1968"
+    "747470733a2f2f736368656d612e6578616d706c652f76311a1968747470733a2f2f736368656d612e6578616d706c652f7631"
+)
+_LOGS_WIRE = bytes.fromhex(
+    "0ad9010a1f0a1d0a0c736572766963652e6e616d65120d0a0b6469737061746368617272129a010a120a1064697370"
+    "61746368617272326f74656c1269091400000000000000100d1a045741524e2a100a0e73796e74686574696320626f6479"
+    "320e0a08746573742e6c6f67120210014a10303132333435363738396162636465665208303132333435363759150000"
+    "0000000000620f73796e7468657469632e6576656e741a1968747470733a2f2f736368656d612e6578616d706c652f7631"
+    "1a1968747470733a2f2f736368656d612e6578616d706c652f7631"
+)
+_TRACES_WIRE = bytes.fromhex(
+    "0a98020a1f0a1d0a0c736572766963652e6e616d65120d0a0b646973706174636861727212d9010a120a1064697370"
+    "61746368617272326f74656c12a7010a103031323334353637383961626364656612083031323334353637220837363534"
+    "333231302a0e73796e7468657469632e7370616e3002390a00000000000000411e000000000000004a170a0a746573742e"
+    "747261636512090a076578616d706c655a2c091400000000000000120f73796e7468657469632e6576656e741a100a0a7465"
+    "73742e6576656e74120210017a14121073796e7468657469632073746174757318021a1968747470733a2f2f736368656d"
+    "612e6578616d706c652f76311a1968747470733a2f2f736368656d612e6578616d706c652f7631"
+)
+_PARTIAL_REJECTION = bytes.fromhex("0a190801121573796e7468657469632d626f64792d63616e617279")
+_WARNING_ONLY = bytes.fromhex("0a17121573796e7468657469632d626f64792d63616e617279")
+
+_RESOURCE: otlp.Attributes = (("service.name", "dispatcharr"),)
+_FIXTURE_SCHEMA = "https://schema.example/v1"
+_GAUGE = MetricSeries(
+    "synthetic.gauge",
+    "A gauge",
+    "1",
+    "gauge",
+    (
+        MetricDataPoint(
+            (
+                ("test.boolean", False),
+                ("test.integer", -128),
+                ("test.float", 0.0),
+                ("test.string", ""),
+            ),
+            20,
+            1.25,
+        ),
+        MetricDataPoint((), 20, -7),
+    ),
+)
+_SUM = MetricSeries("synthetic.sum", "A sum", "By", "sum", (MetricDataPoint((), 20, 9, 10),), True)
+_LOG = LogRecordData(
+    20,
+    13,
+    "WARN",
+    "synthetic body",
+    (("test.log", True),),
+    "synthetic.event",
+    b"0123456789abcdef",
+    b"01234567",
+    21,
+)
+_SPAN = SpanData(
+    b"0123456789abcdef",
+    b"01234567",
+    b"76543210",
+    "synthetic.span",
+    2,
+    10,
+    30,
+    (("test.trace", "example"),),
+    (SpanEventData(20, "synthetic.event", (("test.event", True),)),),
+    2,
+    "synthetic status",
+)
+
+
+def _length_fields(packet: bytes, number: int) -> list[bytes]:
+    """Read only the length-delimited fields needed to navigate protobuf envelopes."""
+    cursor = 0
+
+    def varint() -> int:
+        nonlocal cursor
+        result = 0
+        for shift in range(0, 70, 7):
+            octet = packet[cursor]
+            cursor += 1
+            result |= (octet & 127) << shift
+            if octet < 128:
+                return result
+        pytest.fail("Invalid protobuf varint")
+
+    values = []
+    while cursor < len(packet):
+        field_no, wire = divmod(varint(), 8)
+        if wire == 2:
+            size = varint()
+            if field_no == number:
+                values.append(packet[cursor : cursor + size])
+            cursor += size
+        else:
+            assert field_no != number, "Expected a length-delimited field"
+            if wire == 0:
+                varint()
+            else:
+                cursor += {1: 8, 5: 4}[wire]
+    assert cursor == len(packet)
+    return values
+
+
+def _assert_fixture(actual: bytes, upstream: bytes) -> None:
+    (resource,) = _length_fields(actual, 1)
+    (expected_resource,) = _length_fields(upstream, 1)
+    (scope,) = _length_fields(resource, 2)
+    (expected_scope,) = _length_fields(expected_resource, 2)
+    (instrumentation,) = _length_fields(scope, 1)
+    (expected_instrumentation,) = _length_fields(expected_scope, 1)
+    assert _length_fields(resource, 1) == _length_fields(expected_resource, 1)
+    assert _length_fields(scope, 2) == _length_fields(expected_scope, 2)
+    assert _length_fields(resource, 3) == _length_fields(expected_resource, 3)
+    assert _length_fields(scope, 3) == _length_fields(expected_scope, 3)
+    assert _length_fields(instrumentation, 1) == _length_fields(expected_instrumentation, 1)
+    assert _length_fields(instrumentation, 2) == [__version__.encode()]
+
+
+def test_metrics_wire_matches_pinned_upstream_fixture() -> None:
+    _assert_fixture(
+        encode_metrics_request(_RESOURCE, [_GAUGE, _SUM], _FIXTURE_SCHEMA), _METRICS_WIRE
+    )
+
+
+def test_logs_wire_matches_pinned_upstream_fixture() -> None:
+    _assert_fixture(encode_logs_request(_RESOURCE, [_LOG], _FIXTURE_SCHEMA), _LOGS_WIRE)
+
+
+def test_traces_wire_matches_pinned_upstream_fixture() -> None:
+    _assert_fixture(encode_traces_request(_RESOURCE, [_SPAN], _FIXTURE_SCHEMA), _TRACES_WIRE)
+
+
+@dataclass
+class WireServer:
+    endpoint: str = ""
+    received: list[tuple[str, dict[str, str], bytes]] = field(default_factory=list)
+    responses: deque[tuple[int, bytes, dict[str, str]]] = field(default_factory=deque)
+
+    def reply(self, status: int, body: bytes = b"", **headers: str) -> None:
+        self.responses.append((status, body, headers))
+
+    def config(self, **settings: Any) -> RuntimeConfig:
+        return parse_settings(
+            {"settings": {"otlp_endpoint": self.endpoint, "otlp_compression": "none", **settings}}
+        )
+
+    def exporter(self) -> OtlpHttpExporter:
+        return OtlpHttpExporter(self.config(), _RESOURCE)
+
+
+@pytest.fixture
+def wire_server() -> Iterator[WireServer]:
+    wire = WireServer()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            pass  # Do not emit URLs, headers or peer metadata even during a failing test.
+
+        def do_POST(self) -> None:
+            path = self.path
+            if path is None:
+                return
+            headers = {name.lower(): value for name, value in self.headers.items()}
+            wire.received.append(
+                (path, headers, self.rfile.read(int(headers.get("content-length", "0"))))
+            )
+            status, body, extra = wire.responses.popleft() if wire.responses else (200, b"", {})
+            self.send_response(status)
+            self.send_header("Content-Type", "application/x-protobuf")
+            if "Content-Length" not in extra:
+                self.send_header("Content-Length", str(len(body)))
+            for name, value in extra.items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:
+            # Should only be reached by an accidental use of urllib's default redirect handler.
+            self.do_POST()
+
+    with ThreadingHTTPServer(("localhost", 0), Handler) as server:
+        wire.endpoint = f"http://localhost:{server.server_port}/otlp"
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        try:
+            yield wire
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+
+
+def _signal_items(payload: bytes) -> list[bytes]:
+    (resource,) = _length_fields(payload, 1)
+    (scope,) = _length_fields(resource, 2)
+    assert _length_fields(resource, 3) == _length_fields(scope, 3) == [_semconv.SCHEMA_URL.encode()]
+    return _length_fields(scope, 2)
+
+
+def _metric_counts(payload: bytes) -> list[tuple[str, int]]:
+    counts = []
+    for metric in _signal_items(payload):
+        (name,) = _length_fields(metric, 1)
+        (points,) = _length_fields(metric, 5) + _length_fields(metric, 7)
+        counts.append((name.decode(), len(_length_fields(points, 1))))
+    return counts
+
+
+def test_metric_chunks_split_datapoints_not_series_and_fill_next_series(
+    wire_server: WireServer,
+) -> None:
+    large = replace(_GAUGE, datapoints=(_GAUGE.datapoints[0],) * 999)
+    residual = replace(_SUM, datapoints=_SUM.datapoints * 2)
+    assert wire_server.exporter().export_metrics([large, residual], Event())
+    assert [path for path, _, _ in wire_server.received] == ["/otlp/v1/metrics"] * 3
+    assert [_metric_counts(data) for _, _, data in wire_server.received] == [
+        [(large.name, 500)],
+        [(large.name, 499), (residual.name, 1)],
+        [(residual.name, 1)],
+    ]
+
+
+def test_log_chunks_have_500_record_cap(wire_server: WireServer) -> None:
+    acks: list[int] = []
+    assert wire_server.exporter().export_logs([_LOG] * 1001, Event(), on_chunk_ack=acks.append)
+    assert acks == [500, 1000, 1001]
+    assert [len(_signal_items(body)) for _, _, body in wire_server.received] == [500, 500, 1]
+
+
+def test_trace_chunks_have_256_span_cap(wire_server: WireServer) -> None:
+    assert wire_server.exporter().export_traces([_SPAN] * 513, Event())
+    assert [path for path, _, _ in wire_server.received] == ["/otlp/v1/traces"] * 3
+    assert [len(_signal_items(body)) for _, _, body in wire_server.received] == [256, 256, 1]
+
+
+@pytest.mark.parametrize("signal", ["metrics", "traces"])
+def test_byte_cap_includes_metric_and_span_wrappers(wire_server: WireServer, signal: str) -> None:
+    exporter = wire_server.exporter()
+    attrs: otlp.Attributes = (("test.large", "a" * 16_384),)
+    if signal == "metrics":
+        point = replace(_SUM.datapoints[0], attributes=attrs)
+        series = replace(_SUM, datapoints=(point,) * 72)
+        assert exporter.export_metrics([series], Event())
+        counts = [sum(n for _, n in _metric_counts(data)) for _, _, data in wire_server.received]
+    else:
+        span = replace(_SPAN, attributes=attrs)
+        assert exporter.export_traces([span] * 72, Event())
+        counts = [len(_signal_items(data)) for _, _, data in wire_server.received]
+    assert counts == [60, 12]
+    assert all(len(data) <= 1_000_000 for _, _, data in wire_server.received)
+
+
+def test_byte_cap_applies_before_compression_and_chunks_greedily(wire_server: WireServer) -> None:
+    records = [replace(_LOG, body=f"{i:03}" + "a" * (16_384 - 3)) for i in range(500)]
+    exporter = OtlpHttpExporter(wire_server.config(otlp_compression="gzip"), _RESOURCE)
+    assert exporter.export_logs(records, Event())
+    bodies = []
+    for path, headers, compressed in wire_server.received:
+        assert path == "/otlp/v1/logs"
+        assert (
+            headers["content-type"] == "application/x-protobuf"
+            and headers["content-encoding"] == "gzip"
+        )
+        payload = gzip.decompress(compressed)
+        assert len(payload) <= 1_000_000
+        bodies.extend(
+            _length_fields(_length_fields(record, 5)[0], 1)[0] for record in _signal_items(payload)
+        )
+    assert [len(_signal_items(gzip.decompress(data))) for _, _, data in wire_server.received] == [
+        60
+    ] * 8 + [20]
+    assert [body[:3] for body in bodies] == [f"{i:03}".encode() for i in range(500)]
+
+
+def test_exact_byte_limit_is_accepted_but_oversize_record_is_not_acknowledged(
+    wire_server: WireServer,
+) -> None:
+    record = replace(_LOG, body="a" * 999_500)
+    base_length = len(encode_logs_request(_RESOURCE, [record]))
+    edge = replace(record, body=record.body + "a" * (1_000_000 - base_length))
+    oversized = replace(edge, body=edge.body + "a")
+    exporter = wire_server.exporter()
+    acks: list[int] = []
+    assert not exporter.export_logs([edge, oversized, _LOG], Event(), on_chunk_ack=acks.append)
+    assert [len(data) for _, _, data in wire_server.received] == [1_000_000]
+    assert acks == [1]
+    assert exporter.stats_snapshot().oversized_items == 1
+
+
+@dataclass
+class StopProbe:
+    stopped: bool = False
+    cancel_on_wait: bool = False
+    waits: list[float] = field(default_factory=list)
+
+    def is_set(self) -> bool:
+        return self.stopped
+
+    def wait(self, timeout: float) -> bool:
+        self.waits.append(timeout)
+        self.stopped |= self.cancel_on_wait
+        return self.stopped
+
+
+@pytest.mark.parametrize(
+    ("status", "retry"),
+    [(429, True), (502, True), (503, True), (504, True), (400, False), (500, False)],
+)
+def test_retryable_statuses_get_at_most_one_retry_and_abort_rest_of_tick(
+    wire_server: WireServer, status: int, retry: bool
+) -> None:
+    for _ in range(2 if retry else 1):
+        wire_server.reply(status, b"synthetic-body-canary")
+    exporter = wire_server.exporter()
+    stop = StopProbe()
+    acks: list[int] = []
+    assert not exporter.export_logs([_LOG] * 501, stop, on_chunk_ack=acks.append)
+    assert stop.waits == ([0.5] if retry else [])
+    assert not acks
+    assert len(wire_server.received) == (2 if retry else 1)
+    assert len({payload for _, _, payload in wire_server.received}) == 1
+    stats = exporter.stats_snapshot()
+    assert len(stats.batches) == 1
+    assert isinstance(stats.batches[0], ExportBatchStats)
+    assert (stats.batches[0].signal, stats.batches[0].outcome, stats.batches[0].count) == (
+        "logs",
+        "failure",
+        2 if retry else 1,
+    )
+    assert stats.dropped == (
+        ExportDropStats("logs", "http_4xx" if status < 500 else "http_5xx", 501),
+    )
+    assert "synthetic-body-canary" not in repr(stats)
+
+
+def test_a_retry_can_ack_the_chunk_but_a_later_failure_cannot(wire_server: WireServer) -> None:
+    wire_server.reply(429)
+    wire_server.reply(200)
+    wire_server.reply(400)
+    exporter = wire_server.exporter()
+    stop = StopProbe()
+    acks: list[int] = []
+    assert not exporter.export_logs([_LOG] * 1001, stop, on_chunk_ack=acks.append)
+    assert acks == [500] and stop.waits == [0.5]
+    assert [len(_signal_items(data)) for _, _, data in wire_server.received] == [500, 500, 500]
+    assert exporter.stats_snapshot().dropped == (ExportDropStats("logs", "http_4xx", 501),)
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_auth_pause_spans_signals_until_settings_change(
+    wire_server: WireServer, status: int
+) -> None:
+    config = wire_server.config(otlp_headers="Authorization=Bearer auth-canary")
+    exporter = OtlpHttpExporter(config, _RESOURCE)
+    wire_server.reply(status)
+    stop = StopProbe()
+    assert not exporter.export_metrics([_GAUGE], stop)
+    assert exporter.stats_snapshot().auth_paused
+    exporter.update_config(wire_server.config(otlp_headers="authorization=Bearer auth-canary"), ())
+    assert not exporter.export_traces([_SPAN], stop)
+    assert len(wire_server.received) == 1 and not stop.waits
+    assert "auth-canary" not in repr(exporter.stats_snapshot())
+    exporter.update_config(
+        wire_server.config(otlp_headers="Authorization=Bearer replacement-canary"), _RESOURCE
+    )
+    assert exporter.export_logs([_LOG], stop)
+    assert not exporter.stats_snapshot().auth_paused
+    assert wire_server.received[-1][1]["authorization"] == "Bearer replacement-canary"
+
+
+def test_stop_prevents_send_retry_and_later_chunks(wire_server: WireServer) -> None:
+    exporter = wire_server.exporter()
+    assert not exporter.export_logs([_LOG], StopProbe(stopped=True))
+    assert not wire_server.received
+    wire_server.reply(503)
+    waiting = StopProbe(cancel_on_wait=True)
+    assert not exporter.export_logs([_LOG], waiting)
+    assert len(wire_server.received) == 1 and waiting.waits == [0.5]
+    event = Event()
+    acks: list[int] = []
+
+    def ack_and_stop(through: int) -> None:
+        acks.append(through)
+        event.set()
+
+    assert not exporter.export_logs([_LOG] * 501, event, on_chunk_ack=ack_and_stop)
+    assert acks == [500]
+    assert len(wire_server.received) == 2
+
+
+def test_trace_flush_passes_remaining_deadline_and_never_retries_when_disabled(
+    wire_server: WireServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    exporter = wire_server.exporter()
+    stop = StopProbe()
+    timeouts: list[float] = []
+
+    def network_timeout(opener: object, req: object, *, timeout: float) -> None:
+        timeouts.append(timeout)
+        raise URLError(TimeoutError("synthetic-timeout-canary"))
+
+    # Use a constant monotonic clock so setting up TLS cannot make the assertion flaky.
+    monkeypatch.setattr(otlp.time, "monotonic", lambda: 50.0)
+    monkeypatch.setattr(otlp.request.OpenerDirector, "open", network_timeout)
+    assert not exporter.export_traces([_SPAN], stop, deadline_seconds=0)
+    assert timeouts == []
+    assert not exporter.export_traces([_SPAN], stop, deadline_seconds=1.5, max_retries=0)
+    assert timeouts == [1.5] and stop.waits == []
+    assert not exporter.export_traces([_SPAN], stop, deadline_seconds=0.49)
+    assert timeouts == [1.5, pytest.approx(0.49)] and stop.waits == []
+    assert not exporter.export_traces([_SPAN], stop)
+    assert timeouts[-2:] == [2.0, 2.0] and stop.waits == [0.5]
+    assert "synthetic-timeout-canary" not in repr(exporter.stats_snapshot())
+
+
+def test_partial_rejections_are_not_acked_or_retried_but_warnings_are_acked(
+    wire_server: WireServer,
+) -> None:
+    wire_server.reply(200, _PARTIAL_REJECTION)
+    wire_server.reply(200, _WARNING_ONLY)
+    exporter = wire_server.exporter()
+    stop = StopProbe()
+    acks: list[int] = []
+    assert not exporter.export_logs([_LOG], stop, on_chunk_ack=acks.append)
+    assert acks == [] and len(wire_server.received) == 1 and stop.waits == []
+    assert exporter.stats_snapshot().rejected_items == 1
+    assert exporter.export_logs([_LOG], stop, on_chunk_ack=acks.append)
+    assert acks == [1] and len(wire_server.received) == 2
+
+
+def test_truncated_body_is_not_an_empty_ack(wire_server: WireServer) -> None:
+    wire_server.reply(200, b"", **{"Content-Length": "10"})
+    wire_server.reply(200, b"", **{"Content-Length": "10"})
+    acks: list[int] = []
+    stop = StopProbe()
+    assert not wire_server.exporter().export_logs([_LOG], stop, on_chunk_ack=acks.append)
+    assert acks == [] and stop.waits == [0.5]
+
+
+def test_redirect_neither_sends_second_request_nor_acks(wire_server: WireServer) -> None:
+    wire_server.reply(
+        302, b"synthetic-redirect-canary", Location=wire_server.endpoint + "/elsewhere"
+    )
+    exporter = OtlpHttpExporter(
+        wire_server.config(otlp_headers="Authorization=Bearer auth-canary"), _RESOURCE
+    )
+    acks: list[int] = []
+    stop = StopProbe()
+    assert not exporter.export_logs([_LOG], stop, on_chunk_ack=acks.append)
+    assert [path for path, _, _ in wire_server.received] == ["/otlp/v1/logs"]
+    assert acks == [] and stop.waits == []
+
+
+@pytest.mark.parametrize("compression", ["gzip", "none"])
+def test_connection_posts_an_empty_metrics_request_and_hides_errors(
+    wire_server: WireServer, compression: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = wire_server.config(
+        otlp_headers="Authorization=Bearer auth-canary", otlp_compression=compression
+    )
+    wire_server.reply(204)
+    wire_server.reply(403, b"synthetic-body-canary")
+    assert probe_connection(config)["status"] == "ok"
+    result = probe_connection(config)
+    assert result["status"] == "error"
+    for path, headers, raw in wire_server.received:
+        assert path == "/otlp/v1/metrics"
+        assert headers["content-type"] == "application/x-protobuf"
+        assert headers["authorization"] == "Bearer auth-canary"
+        if compression == "gzip":
+            assert headers["content-encoding"] == "gzip" and gzip.decompress(raw) == b""
+        else:
+            assert "content-encoding" not in headers and raw == b""
+    assert len(wire_server.received) == 2
+    public = repr(result) + repr(capsys.readouterr())
+    assert "auth-canary" not in public and "synthetic-body-canary" not in public
+    assert wire_server.endpoint not in public
+
+
+def test_transport_respects_dispatcharr_outbound_capability(
+    wire_server: WireServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original_import = builtins.__import__
+    requested: list[str] = []
+
+    def deny(capability: str) -> None:
+        requested.append(capability)
+        raise PermissionError("synthetic-capability-canary")
+
+    def runtime_import(name, *args, **kwargs):
+        if name == "apps.plugins.context":
+            return SimpleNamespace(require_plugin_capability=deny)
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", runtime_import)
+    result = probe_connection(wire_server.config())
+    assert result["status"] == "error" and not wire_server.received
+    assert requested == ["outbound_network"]
+    assert "synthetic-capability-canary" not in repr(result)
+
+
+def test_ca_loading_error_uses_a_fixed_public_message(
+    wire_server: WireServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loaded: list[str] = []
+
+    def missing_ca(*, cafile: str) -> None:
+        loaded.append(cafile)
+        raise FileNotFoundError("synthetic-ca-error-canary")
+
+    monkeypatch.setattr(otlp.ssl, "create_default_context", missing_ca)
+    config = parse_settings(
+        {
+            "data_dir": "/synthetic",
+            "settings": {
+                "otlp_endpoint": wire_server.endpoint,
+                "otlp_ca_bundle": "synthetic-ca-path-canary.pem",
+            },
+        }
+    )
+    result = probe_connection(config)
+    assert result["status"] == "error" and not wire_server.received
+    assert loaded == ["/synthetic/synthetic-ca-path-canary.pem"]
+    assert "synthetic-ca-" not in repr(result)

@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "name": "Dispatcharr2OTel",
   "version": "0.1.0",
-  "description": "OpenTelemetry plugin for Dispatcharr: exports OTLP metrics, logs, traces, and on-demand diagnostic profiles.",
+  "description": "OpenTelemetry plugin for Dispatcharr: exports OTLP metrics, logs, and traces.",
   "author": "rknightion",
   "license": "MIT",
   "help_url": "https://github.com/rknightion/dispatcharr2otel",
@@ -26,8 +26,8 @@
       "label": "OTLP/HTTP base endpoint",
       "type": "string",
       "default": "",
-      "placeholder": "http://127.0.0.1:4318",
-      "help_text": "Base URL for OTLP/HTTP JSON export (/v1/metrics, /v1/logs, /v1/traces).",
+      "placeholder": "https://collector.example",
+      "help_text": "Base URL for OTLP/HTTP protobuf export, without a signal path, query, fragment or credentials.",
       "section": "sec_otlp"
     },
     {
@@ -36,22 +36,76 @@
       "type": "string",
       "input_type": "password",
       "default": "",
-      "help_text": "Optional comma-separated key=value headers (for example Authorization=Basic ...).",
+      "help_text": "Optional comma-separated key=value headers. Percent-encode commas in values. Use HTTPS for credentials.",
       "section": "sec_otlp"
     },
+    {
+      "id": "otlp_compression",
+      "label": "OTLP compression",
+      "type": "select",
+      "default": "gzip",
+      "options": [{"value": "gzip", "label": "Gzip"}, {"value": "none", "label": "None"}],
+      "section": "sec_otlp"
+    },
+    {
+      "id": "otlp_ca_bundle",
+      "label": "Custom TLS CA bundle",
+      "type": "file",
+      "accept": ".pem,.crt",
+      "default": "",
+      "section": "sec_otlp"
+    },
+    {
+      "id": "export_timeout_seconds",
+      "label": "OTLP socket timeout (seconds)",
+      "type": "number",
+      "default": 2.0,
+      "help_text": "Allowed range: 1 to 2.5 seconds.",
+      "section": "sec_otlp"
+    },
+    {"id": "sec_resource", "label": "Resource Identity", "type": "section"},
     {
       "id": "service_name",
-      "label": "OTel service.name",
+      "label": "Service name",
       "type": "string",
       "default": "dispatcharr",
-      "section": "sec_otlp"
+      "section": "sec_resource"
     },
     {
-      "id": "sec_signals",
-      "label": "Signals",
-      "type": "section",
-      "collapsed": false
+      "id": "service_namespace",
+      "label": "Service namespace",
+      "type": "string",
+      "default": "",
+      "section": "sec_resource"
     },
+    {
+      "id": "service_instance_id",
+      "label": "Service instance ID override",
+      "type": "string",
+      "default": "",
+      "section": "sec_resource"
+    },
+    {
+      "id": "deployment_environment",
+      "label": "Deployment environment",
+      "type": "select",
+      "default": "production",
+      "options": [
+        {"value": "production", "label": "Production"},
+        {"value": "staging", "label": "Staging"},
+        {"value": "development", "label": "Development"},
+        {"value": "test", "label": "Test"}
+      ],
+      "section": "sec_resource"
+    },
+    {
+      "id": "host_name",
+      "label": "Host name override",
+      "type": "string",
+      "default": "",
+      "section": "sec_resource"
+    },
+    {"id": "sec_signals", "label": "Signals and Cadence", "type": "section", "collapsed": false},
     {
       "id": "enable_metrics",
       "label": "Export OTLP metrics",
@@ -74,6 +128,20 @@
       "section": "sec_signals"
     },
     {
+      "id": "log_poll_interval_seconds",
+      "label": "Log poll interval (seconds)",
+      "type": "number",
+      "default": 5,
+      "section": "sec_signals"
+    },
+    {
+      "id": "start_from_end",
+      "label": "Start new log cursors at the end",
+      "type": "boolean",
+      "default": true,
+      "section": "sec_signals"
+    },
+    {
       "id": "enable_traces",
       "label": "Export OTLP traces",
       "type": "boolean",
@@ -81,11 +149,47 @@
       "section": "sec_signals"
     },
     {
-      "id": "enable_on_demand_profiles",
-      "label": "Enable on-demand diagnostic profile action (experimental)",
+      "id": "enable_inprocess_traces",
+      "label": "Trace Django requests and Celery tasks",
       "type": "boolean",
       "default": false,
       "section": "sec_signals"
+    },
+    {"id": "sec_collectors", "label": "Metric Collectors", "type": "section"},
+    {"id": "include_m3u_stats", "label": "M3U statistics", "type": "boolean", "default": true, "section": "sec_collectors"},
+    {"id": "include_epg_stats", "label": "EPG statistics", "type": "boolean", "default": true, "section": "sec_collectors"},
+    {"id": "include_plugin_stats", "label": "Plugin statistics", "type": "boolean", "default": true, "section": "sec_collectors"},
+    {"id": "include_client_stats", "label": "Client statistics", "type": "boolean", "default": true, "section": "sec_collectors"},
+    {"id": "include_channel_info", "label": "Per-channel source information", "type": "boolean", "default": false, "section": "sec_collectors"},
+    {"id": "include_user_stats", "label": "Per-user statistics", "type": "boolean", "default": false, "section": "sec_collectors"},
+    {"id": "include_source_urls", "label": "Include scrubbed source URLs", "type": "boolean", "default": false, "section": "sec_collectors"},
+    {"id": "include_integration_packet_slapper", "label": "Packet Slapper statistics", "type": "boolean", "default": false, "section": "sec_collectors"},
+    {"id": "include_integration_stream_usage", "label": "Stream Usage statistics", "type": "boolean", "default": false, "section": "sec_collectors"},
+    {"id": "sec_identity", "label": "Client Identity", "type": "section"},
+    {
+      "id": "client_identity_mode",
+      "label": "Client identity mode",
+      "type": "select",
+      "default": "device_and_app",
+      "options": [
+        {"value": "device_and_app", "label": "Device and app"},
+        {"value": "channel_aggregate", "label": "Channel aggregate"},
+        {"value": "full_client_id", "label": "Full client ID"}
+      ],
+      "section": "sec_identity"
+    },
+    {"id": "include_client_ip", "label": "Include client IP address", "type": "boolean", "default": true, "section": "sec_identity"},
+    {"id": "resolve_client_hostnames", "label": "Resolve client hostnames", "type": "boolean", "default": false, "section": "sec_identity"},
+    {
+      "id": "client_device_map",
+      "label": "Client device map",
+      "type": "table",
+      "default": [],
+      "columns": [
+        {"id": "ip", "label": "IP address", "type": "string"},
+        {"id": "device_name", "label": "Device name", "type": "string"}
+      ],
+      "section": "sec_identity"
     }
   ],
   "actions": [
@@ -96,14 +200,6 @@
       "button_label": "Test Connection",
       "button_variant": "outline",
       "button_color": "blue"
-    },
-    {
-      "id": "capture_profile",
-      "label": "Capture Diagnostic Profile",
-      "description": "Capture a short on-demand Python diagnostic profile when enabled.",
-      "button_label": "Capture Profile",
-      "button_variant": "outline",
-      "button_color": "orange"
     }
   ]
 }
