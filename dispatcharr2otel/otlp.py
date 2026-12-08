@@ -405,7 +405,6 @@ class _DeadlineReader(RawIOBase):
         return True
 
     def readinto(self, buffer: Buffer) -> int | None:
-        self._sock.settimeout(self._remaining())
         return self._raw.readinto(buffer)
 
     def close(self) -> None:
