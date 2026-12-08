@@ -268,7 +268,7 @@ def drain_inprocess_spans(redis_client: _dispatcharr.RedisClient | None) -> Brid
             pipe.llen(INPROC_SPANS_KEY)
             pipe.lrange(INPROC_SPANS_KEY, 0, _DRAIN_LIMIT - 1)
             pipe.ltrim(INPROC_SPANS_KEY, _DRAIN_LIMIT, -1)
-            length, raw = pipe.execute()
+            length, raw, _ = pipe.execute()
     except Exception:  # noqa: BLE001 - A bridge outage must not block the other signals.
         return BridgeDrain()
     if type(length) is not int or not isinstance(raw, list):

@@ -485,7 +485,12 @@ def _detail_value(value: object, kind: type, include_urls: bool) -> AttrValue | 
         if isinstance(value, str) and re.fullmatch(r"\d{1,19}", value, re.ASCII):
             value = int(value)
         return value if type(value) is int and 0 <= value < 2**63 else None
-    if kind is float and type(value) in (int, float) and 0 <= value < 2**63 and isfinite(value):
+    if (
+        kind is float
+        and (type(value) is int or type(value) is float)
+        and 0 <= value < 2**63
+        and isfinite(value)
+    ):
         return float(value)
     if kind is str and isinstance(value, str) and value:
         if len(value) > 512:
