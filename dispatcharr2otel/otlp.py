@@ -435,13 +435,22 @@ def _response_with_deadline(remaining: Callable[[], float]) -> type[HTTPResponse
 
 
 def _deadline_connection(
-    host: str, *, timeout: float, deadline: float, context: ssl.SSLContext | None = None
+    host: str,
+    port: int | None = None,
+    timeout: float = 2.0,
+    source_address: tuple[str, int] | None = None,
+    blocksize: int = 8192,
+    *,
+    deadline: float,
+    context: ssl.SSLContext | None = None,
 ) -> HTTPConnection:
     # Dispatcharr exposes the constructors as guarded callables, not classes.
     connection = (
-        HTTPConnection(host, timeout=timeout)
+        HTTPConnection(host, port, timeout, source_address, blocksize=blocksize)
         if context is None
-        else HTTPSConnection(host, timeout=timeout, context=context)
+        else HTTPSConnection(
+            host, port, timeout, source_address, blocksize=blocksize, context=context
+        )
     )
     remaining = partial(_remaining_timeout, deadline, timeout)
     hooks = vars(connection)
