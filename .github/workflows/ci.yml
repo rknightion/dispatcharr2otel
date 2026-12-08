@@ -102,7 +102,7 @@ jobs:
         uses: rknightion/.github/.github/actions/setup-just@811bf676f938740426a100c26e336238387dfb0d # v1.47.0
 
       - name: Cache Weaver CLI
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: .tools/weaver
           key: semconv-weaver-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/weaver_checksums.json') }}
