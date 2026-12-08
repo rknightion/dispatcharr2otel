@@ -312,7 +312,9 @@ class _LeaderService:
                         try:
                             tick()
                         except Exception:  # noqa: BLE001 - isolate unexpected collector errors.
-                            _LOG.warning("Telemetry tick failed: %s", tick.__name__)
+                            _LOG.warning(
+                                "Telemetry tick failed: %s", getattr(tick, "__name__", "collector")
+                            )
                 wake = min(
                     now + _SETTINGS_SECONDS,
                     last_metrics + config.metrics_interval_seconds,
