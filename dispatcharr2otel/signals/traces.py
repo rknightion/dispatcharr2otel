@@ -6,7 +6,7 @@ import hashlib
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from time import monotonic, time_ns
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from .. import _dispatcharr
 from .. import _semconv as sc
@@ -17,7 +17,7 @@ from .logs import without_attribute_urls
 if TYPE_CHECKING:
     from .logs import SystemEventData
 
-__all__ = ["InProcessTracingHooks", "TraceCorrelator", "poll_once", "without_span_urls"]
+__all__ = ["InProcessTracingHooks", "TraceCorrelator", "without_span_urls"]
 
 _MAX_CHANNELS = 256
 _MAX_CLIENTS = 512
@@ -300,6 +300,19 @@ class TraceCorrelator:
         )
         return spans
 
+    def restrict_source_urls(self) -> None:
+        """Scrub open sessions without changing correlation keys or span IDs."""
+        for channel in self._channels.values():
+            channel.attributes = dict(without_attribute_urls(tuple(channel.attributes.items())))
+            channel.events = [
+                replace(event, attributes=without_attribute_urls(event.attributes))
+                for event in channel.events
+            ]
+        for key, client in self._clients.items():
+            self._clients[key] = replace(
+                client, attributes=without_attribute_urls(client.attributes)
+            )
+
     def reconcile(
         self,
         redis_client: _dispatcharr.RedisClient | None,
@@ -362,9 +375,3 @@ def without_span_urls(spans: tuple[SpanData, ...]) -> tuple[SpanData, ...]:
         )
         for span in spans
     )
-
-
-def poll_once(settings: dict[str, Any]) -> list[dict[str, Any]]:
-    """Keep the scaffold collector callable until the leader wiring lands."""
-    del settings
-    return []

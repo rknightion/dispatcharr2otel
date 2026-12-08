@@ -18,9 +18,9 @@ from typing import Final, Literal, Protocol
 from urllib import request
 from urllib.error import HTTPError, URLError
 
-from . import __version__
 from . import _semconv as sem
 from ._dispatcharr import require_outbound_network
+from ._metadata import VERSION
 from .config import RuntimeConfig, _endpoint_error
 
 DEFAULT_METRICS_PATH = "/v1/metrics"
@@ -37,7 +37,7 @@ AttrValue = str | int | float | bool
 Attributes = tuple[tuple[str, AttrValue], ...]
 Signal = Literal["metrics", "logs", "traces"]
 Outcome = Literal["success", "failure"]
-DropReason = Literal["http_4xx", "http_5xx", "network", "timeout"]
+DropReason = Literal["http_4xx", "http_5xx", "network", "timeout", "redis_overflow"]
 
 
 class StopEvent(Protocol):
@@ -234,7 +234,7 @@ class _Envelope:
     def __init__(self, resource_attrs: Attributes, schema_url: str) -> None:
         self.resource = _message(1, _attributes(1, resource_attrs))
         self.schema = _text(3, schema_url)
-        self.scope = _message(1, _text(1, "dispatcharr2otel") + _text(2, __version__))
+        self.scope = _message(1, _text(1, "dispatcharr2otel") + _text(2, VERSION))
 
     def size(self, items_size: int) -> int:
         scope_size = _message_size(len(self.scope) + items_size + len(self.schema))
@@ -545,8 +545,9 @@ class OtlpHttpExporter:
         *,
         deadline_seconds: float | None = None,
         max_retries: int = 1,
+        on_chunk_ack: Callable[[int], None] | None = None,
     ) -> bool:
-        """Export spans with a shared relative deadline; at most one retry per chunk."""
+        """Export spans with a shared deadline and cumulative ACKs, as for logs."""
         return self._export(
             "traces",
             DEFAULT_TRACES_PATH,
@@ -554,6 +555,7 @@ class OtlpHttpExporter:
             len(spans),
             256,
             stop_event,
+            on_chunk_ack=on_chunk_ack,
             deadline_seconds=deadline_seconds,
             max_retries=max_retries,
         )
@@ -622,6 +624,11 @@ class OtlpHttpExporter:
                 return True
         return False
 
+    def record_bridge_overflow(self, saturated_drains: int) -> None:
+        """Count saturated in-process Redis drains, not estimated dropped spans."""
+        if saturated_drains:
+            self._drop("traces", "redis_overflow", saturated_drains)
+
     def _drop(self, signal: Signal, reason: DropReason, count: int) -> None:
         key = (signal, reason)
         self._dropped[key] = self._dropped.get(key, 0) + count
@@ -644,10 +651,12 @@ class OtlpHttpExporter:
             if deadline is not None and not started < deadline:
                 return _Attempt(reason="timeout")
             result = self._post(path, data, deadline=deadline, stop_event=stop_event)
+            finished = time.monotonic()
+            if result.ok and deadline is not None and finished >= deadline:
+                result = _Attempt(reason="timeout")
             outcome: Outcome = "success" if result.ok else "failure"
             key = (signal, outcome)
             previous = self._batches.get(key, (0, 0.0))[0]
-            finished = time.monotonic()
             self._batches[key] = (previous + 1, finished - started)
             if result.status in (401, 403):
                 self._auth_paused = True
@@ -717,8 +726,18 @@ class OtlpHttpExporter:
                 while len(body) <= _MAX_RESPONSE_BYTES and response.length != 0:
                     if stop_event is not None and stop_event.is_set():
                         return _Attempt()
-                    if deadline is not None and time.monotonic() >= deadline:
-                        return _Attempt(reason="timeout")
+                    if deadline is not None:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            return _Attempt(reason="timeout")
+                        # CPython urllib returns HTTPResponse backed by BufferedReader /
+                        # SocketIO. Its socket outlives the detached HTTPConnection.
+                        # Fail closed if that shape changes; do not use a stale timeout.
+                        raw = getattr(response.fp, "raw", None)
+                        sock = getattr(raw, "_sock", None)
+                        if sock is None:
+                            return _Attempt(reason="network")
+                        sock.settimeout(min(timeout, remaining))
                     fragment = response.read1(_MAX_RESPONSE_BYTES + 1 - len(body))
                     if not fragment:
                         if response.length:  # read1() can return EOF before Content-Length.

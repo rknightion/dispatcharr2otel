@@ -1,12 +1,236 @@
-"""Tests for Plugin leader lifecycle, action dispatch, and OTLP URL helper."""
+"""Exercise the manifest v2 entrypoint with host edges and a loopback OTLP receiver."""
 
 from __future__ import annotations
 
-import threading
+import json
+from collections import deque
+from collections.abc import Callable, Iterator
+from contextlib import suppress
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Event, Thread
+from time import monotonic, sleep
+from types import SimpleNamespace
 from typing import Any
 
-from dispatcharr2otel import Plugin, __version__
-from dispatcharr2otel.otlp import DEFAULT_METRICS_PATH, signal_url
+import pytest
+
+from dispatcharr2otel import Plugin, __version__, _dispatcharr
+from dispatcharr2otel import plugin as runtime
+from dispatcharr2otel.otlp import DEFAULT_METRICS_PATH, StopEvent, signal_url
+from dispatcharr2otel.signals import _inproc, logs
+
+_SOURCE = "https://source.example/path"
+_HOST_ERROR = "synthetic-host-error-canary"
+_STAMP = datetime(2026, 1, 1, tzinfo=UTC)
+_CHANNEL = "7f28081a-87a8-4eae-8d42-1eebbffe4320"
+_FILE_LINE = f"2026-01-01 00:00:00,000 INFO example file-record {_SOURCE}\n".encode()
+_Target = Callable[[StopEvent], None]
+
+
+@dataclass
+class _Receiver:
+    endpoint: str = ""
+    received: list[tuple[str, bytes]] = field(default_factory=list)
+    statuses: deque[int] = field(default_factory=deque)
+    delay: tuple[float, float] | None = None
+
+    @property
+    def signals(self) -> list[str]:
+        return [path.rsplit("/", 1)[-1] for path, _ in self.received]
+
+
+@pytest.fixture
+def receiver() -> Iterator[_Receiver]:
+    wire = _Receiver()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+        def do_POST(self) -> None:
+            wire.received.append((self.path, self.rfile.read(int(self.headers["Content-Length"]))))
+            status = wire.statuses.popleft() if wire.statuses else 204
+            headers, body = wire.delay or (0.0, 0.0)
+            response = b"\x0a\x00" if wire.delay else b""
+            if headers:
+                sleep(headers)
+            with suppress(BrokenPipeError, ConnectionResetError):
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(response)))
+                self.end_headers()
+                if body:
+                    sleep(body)
+                self.wfile.write(response)
+
+    with ThreadingHTTPServer(("localhost", 0), Handler) as server:
+        wire.endpoint = f"http://localhost:{server.server_port}"
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        try:
+            yield wire
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+
+
+@dataclass
+class _Redis:
+    flag: str | None = None
+    operations: list[tuple[str, int | None]] = field(default_factory=list)
+    envelopes: list[str] = field(default_factory=list)
+    drained: int = 0
+
+    def set(self, key: str, value: str, *, ex: int) -> bool:
+        assert key == "dispatcharr2otel:inproc_enabled"
+        self.flag = value
+        self.operations.append(("set", ex))
+        return True
+
+    def delete(self, key: str) -> int:
+        assert key == "dispatcharr2otel:inproc_enabled"
+        self.flag = None
+        self.operations.append(("delete", None))
+        return 1
+
+    def pipeline(self, *, transaction: bool) -> Any:
+        assert transaction
+        return self
+
+    def __enter__(self) -> Any:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        pass
+
+    def llen(self, key: str) -> int:
+        return 0
+
+    def lrange(self, key: str, start: int, end: int) -> None:
+        pass
+
+    def ltrim(self, key: str, start: int, end: int) -> None:
+        pass
+
+    def execute(self) -> list[Any]:
+        size = len(self.envelopes)
+        batch, self.envelopes = self.envelopes[:2048], self.envelopes[2048:]
+        self.drained += 1
+        return [size, batch, True]
+
+
+class _Query:
+    def __init__(self, data: list[dict[str, Any]]) -> None:
+        self.data = data
+        self.reads: list[int] = []
+        self.failure = False
+
+    def filter(self, *, id__gt: int) -> Any:
+        self.reads.append(id__gt)
+        if self.failure:
+            raise RuntimeError(_HOST_ERROR)
+        return _Query([row for row in self.data if row["id"] > id__gt])
+
+    def order_by(self, field: str) -> Any:
+        assert field == "id"
+        return self
+
+    def values(self, *fields: str) -> list[dict[str, Any]]:
+        return [{name: row[name] for name in fields} for row in self.data]
+
+
+def _row(id_: int, kind: str = "m3u_refresh") -> dict[str, Any]:
+    return {
+        "id": id_,
+        "event_type": kind,
+        "timestamp": _STAMP,
+        "channel_id": _CHANNEL,
+        "channel_name": "Example channel",
+        "details": {"account_name": f"example-{id_} {_SOURCE}"},
+    }
+
+
+@dataclass
+class _Runtime:
+    directory: Path
+    file: Path
+    receiver: _Receiver
+    query: _Query
+    redis: _Redis = field(default_factory=_Redis)
+    cleaned: list[str] = field(default_factory=list)
+    settings_reads: list[str] = field(default_factory=list)
+    targets: list[_Target] = field(default_factory=list)
+    settings: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.settings.update(
+            otlp_endpoint=self.receiver.endpoint,
+            otlp_compression="none",
+            enable_metrics=False,
+            start_from_end=False,
+        )
+
+    def context(self, **overrides: Any) -> dict[str, Any]:
+        return {
+            "data_dir": self.directory,
+            "get_settings": self.read_settings,
+            "start_service": self.start_service,
+            **overrides,
+        }
+
+    def read_settings(self) -> dict[str, Any]:
+        self.settings_reads.append("settings")
+        return self.settings
+
+    def start_service(self, target: _Target, *, name: str) -> None:
+        assert name == "otlp"
+        self.targets.append(target)
+
+    def cursors(self) -> tuple[int | None, int, int | None]:
+        state = json.loads((self.directory / "state.json").read_text(encoding="utf-8"))
+        return state["log_inode"], state["log_offset"], state["last_system_event_id"]
+
+
+@pytest.fixture
+def host(tmp_path: Path, receiver: _Receiver, monkeypatch: pytest.MonkeyPatch) -> _Runtime:
+    host = _Runtime(tmp_path, tmp_path / "dispatcharr.log", receiver, _Query([]))
+    models = SimpleNamespace(SystemEvent=SimpleNamespace(objects=host.query))
+    monkeypatch.setattr(_dispatcharr, "load_models", lambda: models)
+    monkeypatch.setattr(_dispatcharr, "close_old_connections", lambda: host.cleaned.append("db"))
+    monkeypatch.setattr(_dispatcharr, "get_redis_client", lambda: host.redis)
+    monkeypatch.setattr(_dispatcharr, "dispatcharr_version", lambda: "0.34.1")
+    tailer = logs.LogFileTailer(host.file)
+    monkeypatch.setattr(logs, "LogFileTailer", lambda: tailer)
+    return host
+
+
+@dataclass
+class _Clock:
+    """Step only the poll schedule; HTTP timeouts always use the real clock."""
+
+    after_ticks: deque[Callable[[], None]]
+    now: float = 0
+    stopped: bool = False
+
+    def is_set(self) -> bool:
+        return self.stopped
+
+    def wait(self, timeout: float, /) -> bool:
+        self.now += timeout
+        self.after_ticks.popleft()()
+        self.stopped = not self.after_ticks
+        return self.stopped
+
+
+def _drive(
+    target: _Target, monkeypatch: pytest.MonkeyPatch, *after_ticks: Callable[[], None]
+) -> None:
+    clock = _Clock(deque(after_ticks))
+    monkeypatch.setattr(runtime, "monotonic", lambda: clock.now)
+    target(clock)
+    assert not clock.after_ticks
 
 
 def test_plugin_metadata_matches_package_version() -> None:
@@ -14,62 +238,327 @@ def test_plugin_metadata_matches_package_version() -> None:
     assert plugin.version == __version__
     assert plugin.name == "Dispatcharr2OTel"
     assert isinstance(plugin.fields, list) and plugin.fields
-    assert isinstance(plugin.actions, list) and plugin.actions
+    assert [action["id"] for action in plugin.actions] == ["test_connection"]
 
 
-def test_leader_lifecycle_starts_service_once_and_stops_cleanly() -> None:
+def test_reacquire_ignores_a_stale_host_target_and_reserves_one_service(
+    host: _Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    instance = Plugin()
+    context = host.context()
+    host.settings.update(enable_inprocess_traces=True, enable_logs=False, enable_traces=False)
+    instance.on_leader_acquired(context)
+    instance.on_leader_acquired(context)
+    (stale,) = host.targets
+    instance.on_leader_lost(context)
+    instance.on_leader_acquired(context)
+    _, current = host.targets
+
+    # A delayed target from the prior lease has no right to read settings or touch state.
+    stale(_Clock(deque([lambda: None])))
+    assert host.settings_reads == [] and not (host.directory / "state.json").exists()
+    instance.on_leader_acquired(context)
+    assert host.targets == [stale, current]
+    _drive(current, monkeypatch, lambda: None)
+    assert host.redis.flag == "1" and host.redis.operations == [("set", 60)]
+    Plugin().stop(context)  # A follower cannot delete the elected leader's key.
+    assert host.redis.flag == "1"
+    instance.on_leader_lost(context)
+    instance.stop(context)
+    assert host.redis.operations == [("set", 60), ("delete", None)]
+
+
+def test_failed_service_start_releases_generation_without_exposing_host_error(
+    host: _Runtime,
+) -> None:
+    instance = Plugin()
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise RuntimeError(_HOST_ERROR)
+
+    with pytest.raises(RuntimeError, match=r"^Could not start the telemetry service\.$"):
+        instance.on_leader_acquired(host.context(start_service=fail))
+    instance.on_leader_acquired(host.context())
+    assert len(host.targets) == 1
+    instance.stop(host.context())
+
+
+def test_run_checks_connection_on_the_wire_and_has_no_profile_action(
+    host: _Runtime,
+) -> None:
     plugin = Plugin()
-    started: list[str] = []
-    entered = threading.Event()
-    stop_event = threading.Event()
-
-    def fake_start_service(target: Any, *, name: str | None = None) -> None:
-        started.append(name or "")
-        stop_event.set()
-        target(stop_event)
-        entered.set()
-
-    context = {
-        "settings": {"metrics_interval_seconds": 15},
-        "start_service": fake_start_service,
+    assert plugin.run("test_connection", {}, {"settings": {}})["status"] == "error"
+    assert plugin.run("test_connection", {}, host.context())["status"] == "ok"
+    assert host.receiver.received == [("/v1/metrics", b"")]
+    assert plugin.run("capture_profile", {}, {"settings": {"enable_on_demand_profiles": True}}) == {
+        "status": "error",
+        "message": "Unknown plugin action.",
     }
-    plugin.on_leader_acquired(context)
-    assert entered.is_set()
-    assert started == ["otlp"]
-
-    plugin.on_leader_lost(context)
-    plugin.stop(context)
+    assert plugin.run("does_not_exist", {}, {"settings": {}})["status"] == "error"
 
 
-def test_run_actions_validate_settings_and_unknown_action() -> None:
-    plugin = Plugin()
+def test_file_and_event_acks_keep_independent_durable_progress_and_only_retry_remainders(
+    host: _Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.file.write_bytes(_FILE_LINE * 501)
+    inode = host.file.stat().st_ino
+    host.query.data.extend(_row(i) for i in range(1, 502))
+    host.receiver.statuses.extend([204, 500, 204, 500, 204, 204, 204, 500, 204, 204])
+    host.settings["include_source_urls"] = True
+    instance = Plugin()
+    instance.on_leader_acquired(host.context())
+    (target,) = host.targets
 
-    missing_endpoint = plugin.run("test_connection", {}, {"settings": {}})
-    assert missing_endpoint["status"] == "error"
+    # Let the event POST succeed, but fail its durable write until the final tick.
+    real_replace = runtime.StateStore.save
+    deny_final = True
 
-    configured = plugin.run(
-        "test_connection",
-        {},
-        {"settings": {"otlp_endpoint": "http://127.0.0.1:4318"}},
-    )
-    assert configured["status"] == "partial"
+    def save(store: runtime.StateStore, state: runtime.StateData) -> bool:
+        if deny_final and state.last_system_event_id == 501:
+            return False
+        return real_replace(store, state)
 
-    profile_disabled = plugin.run("capture_profile", {}, {"settings": {}})
-    assert profile_disabled["status"] == "error"
+    monkeypatch.setattr(runtime.StateStore, "save", save)
 
-    profile_enabled = plugin.run(
-        "capture_profile",
-        {},
-        {"settings": {"enable_on_demand_profiles": True}},
-    )
-    assert profile_enabled["status"] == "partial"
+    def after_first() -> None:
+        assert host.cursors() == (inode, 500 * len(_FILE_LINE), None)
+        assert host.receiver.signals == ["logs", "logs", "traces", "traces"]
+        assert all(_SOURCE.encode() in body for _, body in host.receiver.received)
+        host.settings["include_source_urls"] = False
 
-    unknown = plugin.run("does_not_exist", {}, {"settings": {}})
-    assert unknown["status"] == "error"
+    def after_second() -> None:
+        assert host.cursors() == (inode, 501 * len(_FILE_LINE), 500)
+        assert host.receiver.signals[4:] == ["logs", "traces", "logs", "logs"]
+        file_retry, trace_retry, event_first, event_last = (
+            b for _, b in host.receiver.received[4:]
+        )
+        assert file_retry.count(b"file-record") == 1
+        assert trace_retry.count(b"dispatcharr.m3u.refresh") == 245
+        assert event_first.count(b"dispatcharr.m3u.refresh") >= 500
+        assert b"[REDACTED_URL]" in event_last
+        assert all(
+            _SOURCE.encode() not in b for b in (file_retry, trace_retry, event_first, event_last)
+        )
+        host.settings["include_source_urls"] = (
+            True  # Previously redacted pending data stays redacted.
+        )
+
+    def after_third() -> None:
+        nonlocal deny_final
+        assert host.cursors() == (inode, 501 * len(_FILE_LINE), 500)
+        assert host.receiver.signals[8:] == ["logs"]
+        assert host.receiver.received[8] == host.receiver.received[7]
+        assert host.query.reads == [0, 500]
+        with host.file.open("ab") as f:
+            f.write(_FILE_LINE)
+        deny_final = False
+
+    def after_fourth() -> None:
+        assert host.receiver.signals[9:] == ["logs"]
+        assert b"file-record" in host.receiver.received[9][1]
+        assert host.cursors() == (inode, 502 * len(_FILE_LINE), 501)
+        assert host.query.reads == [0, 500]
+
+    _drive(target, monkeypatch, after_first, after_second, after_third, after_fourth)
+    instance.on_leader_lost(host.context())
+    instance.stop(host.context())
+
+
+def test_bridge_retains_destructive_drain_on_failure_and_refreshes_only_on_cadence(
+    host: _Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.settings.update(enable_inprocess_traces=True, enable_logs=False, enable_traces=False)
+    host.redis.envelopes = [
+        json.dumps(
+            {
+                "trace_id_hex": "12" * 16,
+                "span_id_hex": "23" * 8,
+                "parent_span_id_hex": "",
+                "name": "dispatcharr.django.request",
+                "kind": 2,
+                "start_ns": 1,
+                "end_ns": 2,
+                "status_code": 0,
+                "attributes": {"http.request.method": "GET", "url.path": "/api/channels/"},
+            }
+        ),
+        *(["null"] * 4095),
+    ]
+    host.receiver.statuses.extend([500, 204])
+    instance = Plugin()
+    instance.on_leader_acquired(host.context())
+    (target,) = host.targets
+
+    def failed() -> None:
+        assert host.receiver.signals == ["traces"]
+        assert b"dispatcharr.django.request" in host.receiver.received[0][1]
+        assert host.redis.drained == 1 and host.redis.operations == [("set", 60)]
+
+    def delivered() -> None:
+        assert host.receiver.received == [host.receiver.received[0]] * 2
+        assert host.redis.drained == 1 and host.redis.operations == [("set", 60)]
+        host.settings["enable_metrics"] = True
+
+    def drain_again() -> None:
+        assert host.redis.drained == 2 and host.redis.operations == [("set", 60)]
+        assert not host.redis.envelopes
+
+    def refreshed() -> None:
+        assert host.redis.operations == [("set", 60)] * 2
+        assert host.receiver.signals == ["traces", "traces", "metrics"]
+        assert b"redis_overflow" in host.receiver.received[2][1]
+        assert host.cursors() == (None, 0, None)  # A bridge ACK is not an event ACK.
+
+    _drive(target, monkeypatch, failed, delivered, drain_again, refreshed)
+    instance.stop(host.context())
+    assert host.redis.flag is None and host.redis.operations[-1] == ("delete", None)
+
+
+def test_traces_only_keeps_event_cursor_until_trace_ack(
+    host: _Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.settings["enable_logs"] = False
+    host.query.data.append(_row(1))
+    host.receiver.statuses.extend([500, 204])
+    instance = Plugin()
+    instance.on_leader_acquired(host.context())
+    (target,) = host.targets
+
+    def failed() -> None:
+        assert host.cursors() == (None, 0, None)
+        assert host.receiver.signals == ["traces"]
+
+    def delivered() -> None:
+        assert host.cursors() == (None, 0, 1)
+        assert host.receiver.signals == ["traces", "traces"]
+        assert host.receiver.received[0] == host.receiver.received[1]
+        assert host.query.reads == [0]
+
+    _drive(target, monkeypatch, failed, delivered)
+    instance.on_leader_lost(host.context())
+    instance.stop(host.context())
+
+
+@pytest.mark.parametrize("slow_ack", [False, True])
+def test_host_stop_flushes_open_spans_with_no_retry_and_clears_leader_flag(
+    host: _Runtime, slow_ack: bool
+) -> None:
+    host.settings.update(enable_logs=False, enable_inprocess_traces=True)
+    host.query.data.extend([_row(1), _row(2, "channel_start")])
+    instance = Plugin()
+    instance.on_leader_acquired(host.context())
+    (target,) = host.targets
+    entered_wait = Event()
+
+    class HostStop(Event):
+        def wait(self, timeout: float | None = None) -> bool:
+            entered_wait.set()
+            return super().wait(timeout)
+
+    stop = HostStop()
+    # Mirror the pinned runner: a native thread and a cooperative host stop token.
+    thread = Thread(target=target, args=(stop,), daemon=True)
+    thread.start()
+    try:
+        assert entered_wait.wait(timeout=2)
+        assert host.receiver.signals == ["traces"]
+        assert host.cursors() == (None, 0, 2) and host.redis.flag == "1"
+        if slow_ack:
+            host.receiver.delay = (0.85, 1.15)
+            host.receiver.statuses.append(200)
+        else:
+            host.receiver.statuses.append(503)
+        started = monotonic()
+        stop.set()
+        thread.join(timeout=2.75)
+        assert not thread.is_alive()
+        instance.on_leader_lost(host.context())
+        assert monotonic() - started < (1.85 if slow_ack else 3)
+        assert host.redis.flag is None
+        assert host.receiver.signals == ["traces", "traces"]
+        assert b"leader_handoff" in host.receiver.received[1][1]
+        assert host.cursors() == (None, 0, 2)
+    finally:
+        stop.set()
+        thread.join(timeout=3)
+        instance.stop(host.context())
+
+
+def test_settings_and_redis_failure_cleanup_do_not_expose_errors_or_stop_siblings(
+    host: _Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    host.file.write_bytes(_FILE_LINE)
+    host.query.failure = True
+    instance = Plugin()
+
+    def get_settings() -> dict[str, Any]:
+        settings = host.read_settings()
+        if len(host.settings_reads) == 1:
+            raise RuntimeError(_HOST_ERROR)
+        return settings
+
+    def broken_redis() -> None:
+        raise RuntimeError(_HOST_ERROR)
+
+    monkeypatch.setattr(_dispatcharr, "get_redis_client", broken_redis)
+    instance.on_leader_acquired(host.context(get_settings=get_settings))
+    (target,) = host.targets
+
+    def failed_settings() -> None:
+        assert host.receiver.signals == []
+        assert host.query.reads == []
+        assert host.cleaned == ["db", "db"]  # Failed settings and failed Redis provider.
+
+    def healthy_file() -> None:
+        assert host.receiver.signals == ["logs"]
+        assert host.cursors()[1:] == (len(_FILE_LINE), None)
+        assert host.query.reads == [0]
+        assert host.cleaned == ["db"] * 5  # Settings, Redis and SystemEvent failure cleaned up.
+
+    _drive(target, monkeypatch, failed_settings, healthy_file)
+    instance.stop(host.context())
+    assert "Telemetry tick failed" in caplog.text
+    assert _HOST_ERROR not in caplog.text
+
+
+def test_plugin_installs_and_removes_local_hooks_without_leadership(
+    host: _Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    receivers: dict[str, Callable[..., None]] = {}
+
+    class Signal:
+        def connect(self, receiver: Callable[..., None], *, dispatch_uid: str, weak: bool) -> None:
+            receivers.setdefault(dispatch_uid, receiver)
+
+        def disconnect(self, *, dispatch_uid: str) -> None:
+            receivers.pop(dispatch_uid, None)
+
+    names = {
+        "request_started",
+        "request_finished",
+        "got_request_exception",
+        "before_task_publish",
+        "task_prerun",
+        "task_postrun",
+        "task_failure",
+    }
+    monkeypatch.setattr(_inproc, "_load_signals", lambda: dict.fromkeys(names, Signal()))
+    instance = Plugin()
+    assert receivers.keys() == {f"dispatcharr2otel.{name}" for name in names}
+    duplicate = Plugin()
+    duplicate.stop(host.context())
+    assert receivers.keys() == {f"dispatcharr2otel.{name}" for name in names}
+    instance.on_leader_lost(host.context())
+    assert receivers.keys() == {f"dispatcharr2otel.{name}" for name in names}
+    instance.stop(host.context())
+    instance.stop(host.context())
+    assert not receivers and host.targets == [] and host.redis.operations == []
 
 
 def test_signal_url_normalises_slashes() -> None:
-    assert signal_url("http://127.0.0.1:4318/", DEFAULT_METRICS_PATH) == (
-        "http://127.0.0.1:4318/v1/metrics"
+    assert signal_url("http://collector.example:4318/", DEFAULT_METRICS_PATH) == (
+        "http://collector.example:4318/v1/metrics"
     )
-    assert signal_url("http://127.0.0.1:4318", "v1/metrics") == ("http://127.0.0.1:4318/v1/metrics")
+    assert signal_url("http://collector.example:4318", "v1/metrics") == (
+        "http://collector.example:4318/v1/metrics"
+    )

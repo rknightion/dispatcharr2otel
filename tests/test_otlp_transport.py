@@ -6,9 +6,11 @@ import builtins
 import gzip
 from collections import deque
 from collections.abc import Iterator
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
+from time import monotonic, sleep
 from types import SimpleNamespace
 from typing import Any
 from urllib.error import URLError
@@ -181,6 +183,8 @@ class WireServer:
     endpoint: str = ""
     received: list[tuple[str, dict[str, str], bytes]] = field(default_factory=list)
     responses: deque[tuple[int, bytes, dict[str, str]]] = field(default_factory=deque)
+    header_delay: float = 0.0
+    body_delay: float = 0.0
 
     def reply(self, status: int, body: bytes = b"", **headers: str) -> None:
         self.responses.append((status, body, headers))
@@ -211,14 +215,19 @@ def wire_server() -> Iterator[WireServer]:
                 (path, headers, self.rfile.read(int(headers.get("content-length", "0"))))
             )
             status, body, extra = wire.responses.popleft() if wire.responses else (200, b"", {})
+            if wire.header_delay:
+                sleep(wire.header_delay)
             self.send_response(status)
             self.send_header("Content-Type", "application/x-protobuf")
             if "Content-Length" not in extra:
                 self.send_header("Content-Length", str(len(body)))
             for name, value in extra.items():
                 self.send_header(name, value)
-            self.end_headers()
-            self.wfile.write(body)
+            with suppress(BrokenPipeError, ConnectionResetError):
+                self.end_headers()
+                if wire.body_delay:
+                    sleep(wire.body_delay)
+                self.wfile.write(body)
 
         def do_GET(self) -> None:
             # Should only be reached by an accidental use of urllib's default redirect handler.
@@ -527,6 +536,24 @@ def test_trace_flush_passes_remaining_deadline_and_never_retries_when_disabled(
     assert not exporter.export_traces([_SPAN], stop)
     assert timeouts[-2:] == [2.0, 2.0] and stop.waits == [0.5]
     assert "synthetic-timeout-canary" not in repr(exporter.stats_snapshot())
+
+
+def test_trace_deadline_bounds_body_read_after_delayed_headers(wire_server: WireServer) -> None:
+    exporter = wire_server.exporter()
+    stop = StopProbe()
+    assert exporter.export_traces([_SPAN], stop)  # Warm the opener outside the real budget.
+    wire_server.header_delay = 0.35
+    wire_server.body_delay = 0.55
+    wire_server.reply(200, _WARNING_ONLY)
+
+    started = monotonic()
+    ack = exporter.export_traces([_SPAN], stop, deadline_seconds=0.65, max_retries=0)
+    elapsed = monotonic() - started
+
+    assert not ack, "The final response fragment arrived after the shared trace deadline"
+    assert elapsed < 0.83, "The body read used the original socket timeout"
+    assert exporter.stats_snapshot().dropped == (ExportDropStats("traces", "timeout", 1),)
+    assert len(wire_server.received) == 2 and stop.waits == []
 
 
 def test_partial_rejections_are_not_acked_or_retried_but_warnings_are_acked(

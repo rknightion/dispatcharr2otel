@@ -5,15 +5,13 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import asdict, replace
-from threading import Event
-from typing import Any
+from dataclasses import replace
 
 from .. import _dispatcharr
 from .. import _semconv as sem
 from .._dispatcharr import Models
 from ..collectors import MetricBuffer, integrations, inventory, proxy
-from ..config import RuntimeConfig, parse_settings
+from ..config import RuntimeConfig
 from ..identity import ClientIdentityResolver
 from ..otlp import ExporterStats, MetricSeries, StopEvent
 
@@ -155,12 +153,3 @@ def collect_metrics(
 
     _export_stats(own, exporter_stats)
     return sorted([*series.values(), *own.series()], key=lambda item: item.name)
-
-
-def collect_once(settings: dict[str, Any]) -> list[dict[str, Any]]:
-    """Keep the scaffold's settings and dictionary interface until service wiring lands."""
-    config = parse_settings({"settings": settings})
-    return [
-        asdict(series)
-        for series in collect_metrics(config, ClientIdentityResolver(), ExporterStats(0), Event())
-    ]

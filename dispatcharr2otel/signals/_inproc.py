@@ -146,8 +146,8 @@ def _error_type(error: BaseException | None) -> str:
 
 def _task_attributes(name: str, task: object, queue: object) -> Attributes:
     return (
-        (sc.ATTR_MESSAGING_SYSTEM, "celery"),
-        (sc.ATTR_MESSAGING_OPERATION_TYPE, "publish" if name == _PUBLISH else "process"),
+        (sc.ATTR_MESSAGING_SYSTEM_NAME, "celery"),
+        (sc.ATTR_MESSAGING_OPERATION_TYPE, "send" if name == _PUBLISH else "process"),
         (sc.ATTR_MESSAGING_DESTINATION_NAME, _queue(queue)),
         (sc.ATTR_DISPATCHARR_CELERY_TASK_NAME, _task_name(task)),
     )
