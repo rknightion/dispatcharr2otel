@@ -77,7 +77,6 @@ _LEVEL = {"TRACE": 1, "DEBUG": 5, "INFO": 9, "WARN": 13, "WARNING": 13, "ERROR":
 
 def _scrub_secrets(text: str) -> str:
     text = _TRACEBACK.sub("Traceback (most recent call last): [REDACTED]", text)
-    text = _HEADER.sub("Authorization: REDACTED", text)
     text = _BEARER.sub("[REDACTED]", text)
     text = _USERINFO.sub(r"\1REDACTED@", text)
     text = _XC_PATH.sub(r"\1REDACTED/REDACTED", text)
