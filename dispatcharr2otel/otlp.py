@@ -12,7 +12,7 @@ from datetime import UTC
 from email.message import Message
 from email.utils import parsedate_to_datetime
 from functools import partial
-from http.client import HTTPConnection, HTTPException, HTTPResponse, HTTPSConnection
+from http.client import HTTPS_PORT, HTTPConnection, HTTPException, HTTPResponse
 from io import BufferedReader, RawIOBase
 from socket import SocketIO, socket
 from struct import error as StructError
@@ -434,44 +434,34 @@ def _response_with_deadline(remaining: Callable[[], float]) -> type[HTTPResponse
     return DeadlineResponse
 
 
-def _deadline_connection(
-    host: str, *, timeout: float, deadline: float, context: ssl.SSLContext | None = None
-) -> HTTPConnection:
-    # Dispatcharr exposes the constructors as guarded callables, not classes.
-    connection = (
-        HTTPConnection(host, timeout=timeout)
-        if context is None
-        else HTTPSConnection(host, timeout=timeout, context=context)
-    )
-    remaining = partial(_remaining_timeout, deadline, timeout)
-    hooks = vars(connection)
-    connect: Callable[..., socket] = hooks["_create_connection"]
-    send = connection.send
-
-    def connect_with_deadline(address, _timeout, source_address) -> socket:
-        # Keep DNS/address fallback in CPython's connector and refresh the timeout
-        # on the TCP socket before HTTPSConnection performs its verified handshake.
-        sock = connect(address, remaining(), source_address)
+class _DeadlineConnection(HTTPConnection):
+    def __init__(
+        self, host: str, *, timeout: float, deadline: float, context: ssl.SSLContext | None = None
+    ) -> None:
         if context is not None:
-            try:
-                sock.settimeout(remaining())
-            except OSError:
-                sock.close()
-                raise
-        return sock
+            self.default_port = HTTPS_PORT
+        super().__init__(host, timeout=timeout)
+        self._tls = context
+        self._remaining: Callable[[], float] = partial(_remaining_timeout, deadline, timeout)
+        self.response_class = _response_with_deadline(self._remaining)
 
-    def send_with_deadline(data) -> None:
+    def connect(self) -> None:
+        # DNS and address fallback stay inside the stdlib TCP connector.
+        self.timeout = self._remaining()
+        super().connect()
+        if self._tls is not None and self.sock is not None:
+            # Only direct connections: the opener disables all proxies. Rebase the
+            # timeout before the TLS handshake, preserving verification and SNI.
+            self.sock.settimeout(self._remaining())
+            self.sock = self._tls.wrap_socket(self.sock, server_hostname=self.host)
+
+    def send(self, data) -> None:
         # http.client sends the request headers and bytes body separately.
-        if connection.sock is None and connection.auto_open:
-            connection.connect()
-        if connection.sock is not None:
-            connection.sock.settimeout(remaining())
-        send(data)
-
-    # Install only on this connection, including the reader used before begin().
-    hooks.update(_create_connection=connect_with_deadline, send=send_with_deadline)
-    connection.response_class = _response_with_deadline(remaining)
-    return connection
+        if self.sock is None and self.auto_open:
+            self.connect()
+        if self.sock is not None:
+            self.sock.settimeout(self._remaining())
+        super().send(data)
 
 
 class _ExportRequest(request.Request):
@@ -479,21 +469,21 @@ class _ExportRequest(request.Request):
 
 
 class _OtlpHandler(request.HTTPHandler, request.HTTPSHandler):
-    # build_opener replaces both default handlers; all exports use guarded constructors.
+    # build_opener replaces both default handlers; normal exports still delegate to them.
     def __init__(self, tls: ssl.SSLContext) -> None:
         super().__init__(context=tls)
         self._tls = tls
 
     def http_open(self, req: request.Request):
         if isinstance(req, _ExportRequest) and req.deadline is not None:
-            return self.do_open(partial(_deadline_connection, deadline=req.deadline), req)
-        return self.do_open(HTTPConnection, req)
+            return self.do_open(partial(_DeadlineConnection, deadline=req.deadline), req)
+        return super().http_open(req)
 
     def https_open(self, req: request.Request):
         if isinstance(req, _ExportRequest) and req.deadline is not None:
-            connection = partial(_deadline_connection, deadline=req.deadline, context=self._tls)
+            connection = partial(_DeadlineConnection, deadline=req.deadline, context=self._tls)
             return self.do_open(connection, req)
-        return self.do_open(HTTPSConnection, req, context=self._tls)
+        return super().https_open(req)
 
 
 class _NoRedirect(request.HTTPRedirectHandler):
