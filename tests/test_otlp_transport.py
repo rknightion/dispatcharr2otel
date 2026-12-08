@@ -184,6 +184,7 @@ class WireServer:
     received: list[tuple[str, dict[str, str], bytes]] = field(default_factory=list)
     responses: deque[tuple[int, bytes, dict[str, str]]] = field(default_factory=deque)
     header_delay: float = 0.0
+    header_trickle_interval: float = 0.0
     body_delay: float = 0.0
 
     def reply(self, status: int, body: bytes = b"", **headers: str) -> None:
@@ -224,6 +225,13 @@ def wire_server() -> Iterator[WireServer]:
             for name, value in extra.items():
                 self.send_header(name, value)
             with suppress(BrokenPipeError, ConnectionResetError):
+                if wire.header_trickle_interval:
+                    self.flush_headers()
+                    self.wfile.write(b"X-Synthetic: ")
+                    for _ in range(7):
+                        sleep(wire.header_trickle_interval)
+                        self.wfile.write(b"a")
+                    self.wfile.write(b"\r\n")
                 self.end_headers()
                 if wire.body_delay:
                     sleep(wire.body_delay)
@@ -554,6 +562,29 @@ def test_trace_deadline_bounds_body_read_after_delayed_headers(wire_server: Wire
     assert elapsed < 0.83, "The body read used the original socket timeout"
     assert exporter.stats_snapshot().dropped == (ExportDropStats("traces", "timeout", 1),)
     assert len(wire_server.received) == 2 and stop.waits == []
+
+
+def test_trace_deadline_bounds_trickled_response_headers(wire_server: WireServer) -> None:
+    exporter = wire_server.exporter()
+    stop = StopProbe()
+    assert exporter.export_traces([_SPAN], stop)  # Warm the opener outside the real budget.
+    # Every fragment arrives inside the socket inactivity timeout, but the header
+    # line takes at least 1.26s to finish. Allow scheduling slack around 0.65s.
+    wire_server.header_trickle_interval = 0.18
+    wire_server.reply(200, _WARNING_ONLY)
+
+    acks: list[int] = []
+    started = monotonic()
+    ack = exporter.export_traces(
+        [_SPAN], stop, deadline_seconds=0.65, max_retries=0, on_chunk_ack=acks.append
+    )
+    elapsed = monotonic() - started
+
+    assert not ack and acks == []
+    assert elapsed < 0.95, "Reading trickled headers outlasted the shared trace deadline"
+    assert exporter.stats_snapshot().dropped == (ExportDropStats("traces", "timeout", 1),)
+    assert [path for path, _, _ in wire_server.received] == ["/otlp/v1/traces"] * 2
+    assert stop.waits == []
 
 
 def test_partial_rejections_are_not_acked_or_retried_but_warnings_are_acked(
