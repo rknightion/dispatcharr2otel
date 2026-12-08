@@ -653,7 +653,7 @@ class OtlpHttpExporter:
                 self._auth_paused = True
             if result.retry_after > 0 and result.reason is not None:
                 # Remember backpressure even on the last attempt, without extending the wait.
-                self._deferred[signal] = (finished + result.retry_after, result.reason)
+                self._deferred[signal] = (finished, result.reason)
                 if result.retry_after > _RETRY_DELAY:
                     return result
             if not result.retryable or attempt_index == retries:
