@@ -1,0 +1,689 @@
+"""Exercise the full metrics snapshot against synthetic Dispatcharr source data."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from datetime import UTC, datetime
+from fnmatch import fnmatchcase
+from threading import Event
+from types import SimpleNamespace
+from uuid import UUID
+
+import pytest
+
+from dispatcharr2otel import _dispatcharr
+from dispatcharr2otel.config import RuntimeConfig
+from dispatcharr2otel.identity import ClientIdentityResolver
+from dispatcharr2otel.otlp import ExportBatchStats, ExportDropStats, ExporterStats
+from dispatcharr2otel.signals import metrics
+
+_NOW = 2_000_000
+_CHANNEL = UUID("00000000-0000-4000-8000-000000000001")
+_CONTENT = UUID("00000000-0000-4000-8000-000000000002")
+_SOURCE = "https://example.test/source-canary?token=synthetic-canary"
+_LIVE_CLIENTS = f"live:channel:{_CHANNEL}:clients"
+_LIVE_META = f"live:channel:{_CHANNEL}:metadata"
+_VOD = "vod_persistent_connection:vod_123456789_2345"
+_TS_ID = "timeshift-example-session"
+_PACKET = "packet_slapper:prometheus:latest"
+_USAGE = "stream_usage:prometheus:latest"
+
+
+class _Rows:
+    def __init__(self, rows):
+        self._rows = tuple(rows)
+
+    def __iter__(self):
+        return iter(self._rows)
+
+    def __len__(self):
+        return len(self._rows)
+
+    def all(self):
+        return self
+
+    def count(self):
+        return len(self._rows)
+
+    def first(self):
+        return next(iter(self), None)
+
+    def iterator(self):
+        return iter(self)
+
+    def select_related(self, *_):
+        return self
+
+    def filter(self, **fields):
+        fields.pop("custom_properties__xc_password__isnull", None)
+        return _Rows(row for row in self if all(getattr(row, k) == v for k, v in fields.items()))
+
+    def exclude(self, **fields):
+        return _Rows(
+            row
+            for row in self
+            if not any(
+                (
+                    getattr(row.m3u_account, "name", "").lower() == value
+                    if key == "m3u_account__name__iexact"
+                    else getattr(row, key.removesuffix("__iexact"), None) == value
+                )
+                for key, value in fields.items()
+            )
+        )
+
+    def values_list(self, *fields, flat=False):
+        if flat:
+            return _Rows(getattr(row, fields[0]) for row in self)
+        return _Rows(tuple(getattr(row, key) for key in fields) for row in self)
+
+    def in_bulk(self, keys, *, field_name="id"):
+        return {getattr(row, field_name): row for row in self if getattr(row, field_name) in keys}
+
+
+def _model(*rows):
+    return SimpleNamespace(objects=_Rows(rows))
+
+
+class _Redis:
+    def __init__(self):
+        self.depths = {"celery": 9, "plugins": 4, "dvr": 2}
+        self.values = {
+            "channel_stream:21": "15",
+            "stream_profile:15": "4",
+            "profile_connections:4": "3",
+        }
+        self.hashes = {
+            _LIVE_META: {
+                "init_time": str(_NOW - 100),
+                "total_bytes": "1000",
+                "ffmpeg_speed": "1.2x",
+                "source_fps": "24",
+                "video_bitrate": "2600",
+                "ffmpeg_output_bitrate": "1500",
+                "video_codec": "h264",
+                "audio_codec": "aac",
+                "resolution": "1280x720",
+                "url": _SOURCE,
+            },
+            f"{_LIVE_CLIENTS}:example-one": {
+                "ip_address": "192.0.2.8",
+                "user_agent": "Mozilla TiviMate/1",
+                "connected_at": str(_NOW - 40),
+                "bytes_sent": "50",
+                "avg_rate_KBps": "2",
+                "current_rate_KBps": "3",
+                "user_id": "7",
+            },
+            f"{_LIVE_CLIENTS}:example-two": {
+                "ip_address": "192.0.2.9",
+                "user_agent": "TiviMate/2",
+                "connected_at": str(_NOW - 60),
+                "bytes_sent": "80",
+                "avg_rate_KBps": "4",
+                "current_rate_KBps": "5",
+                "user_id": "7",
+            },
+            f"{_LIVE_CLIENTS}:bad-row": ["malformed"],
+            _VOD: {
+                "active_streams": "2",
+                "created_at": str(_NOW - 4),
+                "bytes_sent": "150",
+                "content_name": "Example Movie",
+                "content_obj_type": "movie",
+                "content_uuid": str(_CONTENT),
+                "stream_url": _SOURCE,
+                "final_url": _SOURCE,
+                "client_ip": "192.0.2.10",
+                "client_user_agent": "Plex/1",
+                "user_id": "7",
+            },
+            "vod_persistent_connection:idle-session": {
+                "active_streams": "0",
+                "bytes_sent": "8000",
+                "content_name": "Idle example",
+            },
+            "vod_persistent_connection:malformed-session": {
+                "active_streams": "NaN",
+                "content_name": _SOURCE,
+            },
+        }
+        self.sets = {_LIVE_CLIENTS: {"example-one", "example-two", "bad-row"}}
+
+    def scan_iter(self, *, match, count):
+        assert count > 0
+        for key in (*self.values, *self.hashes, *self.sets, _VOD):
+            if fnmatchcase(key, match):
+                yield key
+
+    def hgetall(self, key):
+        return self.hashes.get(key, {})
+
+    def smembers(self, key):
+        return self.sets.get(key, set())
+
+    def get(self, key):
+        return self.values.get(key)
+
+    def llen(self, key):
+        return self.depths[key]
+
+
+@pytest.fixture
+def runtime(monkeypatch):
+    group = SimpleNamespace(name="Example Group")
+    account = SimpleNamespace(
+        id=1,
+        name="Example Account",
+        account_type="XC",
+        is_active=True,
+        status="success",
+        streams=_Rows([None, None, None]),
+        server_url=_SOURCE,
+    )
+    profile = SimpleNamespace(
+        id=4,
+        name="Example Profile",
+        m3u_account=account,
+        max_streams=4,
+        custom_properties={"user_info": {"exp_date": str(_NOW + 129600)}},
+    )
+    channel = SimpleNamespace(
+        id=21,
+        uuid=_CHANNEL,
+        name="Example Channel",
+        channel_number=12.5,
+        streams=_Rows([None, None]),
+        channel_group=group,
+        catchup_days=3,
+    )
+    then = datetime.fromtimestamp(_NOW - 500, UTC)
+    model = SimpleNamespace(
+        M3UAccount=_model(account),
+        M3UAccountProfile=_model(profile),
+        Channel=_model(channel),
+        ChannelGroup=_model(group),
+        ChannelStream=_model(
+            SimpleNamespace(channel_id=21, stream_id=15, order=1),
+            SimpleNamespace(channel_id=21, stream_id=14, order=0),
+        ),
+        EPGSource=_model(
+            SimpleNamespace(
+                name="Example EPG",
+                source_type="xmltv",
+                status="idle",
+                is_active=False,
+                priority=8,
+                url=_SOURCE,
+            )
+        ),
+        User=_model(
+            SimpleNamespace(
+                id=7,
+                username="viewer-example",
+                user_level=1,
+                date_joined=then,
+                stream_limit=5,
+                is_active=True,
+            )
+        ),
+        PluginConfig=_model(SimpleNamespace(key="example-plugin", version="1.2.3", enabled=True)),
+        PluginRepo=_model(SimpleNamespace(name="Example Repo", last_fetched=then, url=_SOURCE)),
+        Movie=_model(
+            SimpleNamespace(
+                uuid=_CONTENT,
+                custom_properties={
+                    "video": {"codec_name": "hevc", "width": 1920, "height": 1080},
+                    "audio": {"codec_name": "aac"},
+                },
+            )
+        ),
+        Episode=_model(),
+    )
+    fields = SimpleNamespace(
+        **{
+            key.upper(): key
+            for key in (
+                "init_time",
+                "stream_id",
+                "state",
+                "m3u_profile",
+                "total_bytes",
+                "ffmpeg_speed",
+                "actual_fps",
+                "video_bitrate",
+                "ffmpeg_output_bitrate",
+                "video_codec",
+                "audio_codec",
+                "resolution",
+                "ip_address",
+                "user_agent",
+                "connected_at",
+                "bytes_sent",
+            )
+        },
+        AVG_RATE_KBPS="avg_rate_KBps",
+        CURRENT_RATE_KBPS="current_rate_KBps",
+    )
+    cleanup = []
+    redis = _Redis()
+    # The runtime helper copies upstream bytes onto each connection to the session.
+    catchup = {
+        "session_id": _TS_ID,
+        "channel_id": 21,
+        "programme_start": "omitted-programme-title-canary",
+        "video_codec": "h264",
+        "audio_codec": "aac",
+        "resolution": "1280x720",
+        "source_fps": 25.0,
+        "connections": [
+            {
+                "client_id": "catchup-one",
+                "bytes_streamed": 500,
+                "avg_bitrate_kbps": 10.0,
+                "duration": 10.0,
+                "m3u_profile_id": 4,
+                "ip_address": "192.0.2.20",
+                "user_agent": "Kodi",
+                "username": "viewer-example",
+            },
+            None,
+            {
+                "client_id": "catchup-two",
+                "bytes_streamed": 500,
+                "avg_bitrate_kbps": 10.0,
+                "duration": 20.0,
+                "m3u_profile_id": 4,
+                "ip_address": "192.0.2.21",
+                "user_agent": "Kodi",
+                "username": "viewer-example",
+            },
+        ],
+    }
+    monkeypatch.setattr(metrics.time, "time_ns", lambda: _NOW * 1_000_000_000)
+    monkeypatch.setattr(_dispatcharr, "load_models", lambda: model)
+    monkeypatch.setattr(_dispatcharr, "close_old_connections", lambda: cleanup.append(True))
+    monkeypatch.setattr(_dispatcharr, "dispatcharr_version", lambda: "0.34.1")
+    monkeypatch.setattr(_dispatcharr, "get_redis_client", lambda: redis)
+    monkeypatch.setattr(
+        _dispatcharr, "load_channel_metadata", lambda: _dispatcharr.ProxyMetadata("live", fields)
+    )
+    monkeypatch.setattr(
+        _dispatcharr, "build_timeshift_stats_data", lambda _: {"timeshift_sessions": [catchup]}
+    )
+    return model, redis, cleanup
+
+
+def _collect(config=None, stats=None, stop=None):
+    collected = metrics.collect_metrics(
+        config or RuntimeConfig(),
+        ClientIdentityResolver(),
+        stats or ExporterStats(5),
+        stop or Event(),
+    )
+    indexed = {series.name.removeprefix("dispatcharr."): series for series in collected}
+    assert len(indexed) == len(collected)
+    for series in collected:
+        attrs = [point.attributes for point in series.datapoints]
+        assert len(set(attrs)) == len(attrs)
+        assert all(tuple(sorted(attr)) == attr for attr in attrs)
+    return indexed
+
+
+def _values(series, name, **labels):
+    return [
+        dp.value
+        for dp in series[name].datapoints
+        if all(dict(dp.attributes).get(key) == value for key, value in labels.items())
+    ]
+
+
+def test_inventory_counts_connection_pool_label_types_and_queues(runtime):
+    _, _, cleanup = runtime
+    result = _collect(RuntimeConfig(include_channel_info=True, include_user_stats=True))
+    plain = {
+        name: _values(result, name)
+        for name in (
+            "channel.count",
+            "channel.group.count",
+            "channel.sources",
+            "channel.catchup_window",
+            "m3u.account.streams",
+            "m3u.profile.connections",
+            "m3u.profile.connections.limit",
+            "m3u.profile.connections.utilization",
+            "m3u.profile.expiry",
+            "epg.source.priority",
+            "user.active_streams",
+            "user.joined_time",
+            "user.stream_limit",
+            "plugin.repo.count",
+            "plugin.repo.last_fetch_time",
+        )
+    }
+    assert plain == {
+        "channel.count": [1],
+        "channel.group.count": [1],
+        "channel.sources": [2],
+        "channel.catchup_window": [3],
+        "m3u.account.streams": [3],
+        "m3u.profile.connections": [3],
+        "m3u.profile.connections.limit": [4],
+        "m3u.profile.connections.utilization": [0.75],
+        "m3u.profile.expiry": [1.5],
+        "epg.source.priority": [8],
+        "user.active_streams": [3],
+        "user.joined_time": [_NOW - 500],
+        "user.stream_limit": [5],
+        "plugin.repo.count": [1],
+        "plugin.repo.last_fetch_time": [_NOW - 500],
+    }
+    assert _values(
+        result, "m3u.account.count", **{"dispatcharr.m3u.account.status": "success"}
+    ) == [1]
+    assert _values(
+        result, "m3u.account.status", **{"dispatcharr.m3u.account.name": "Example Account"}
+    ) == [1]
+    assert _values(result, "epg.source.count", **{"dispatcharr.epg.source.status": "disabled"}) == [
+        1
+    ]
+    assert _values(
+        result, "epg.source.status", **{"dispatcharr.epg.source.name": "Example EPG"}
+    ) == [1]
+    assert _values(result, "user.info", **{"user.id": "7", "dispatcharr.user.level": 1}) == [1]
+    assert _values(result, "plugin.count", **{"dispatcharr.plugin.enabled": True}) == [1]
+    assert _values(result, "plugin.info", **{"dispatcharr.plugin.version": "1.2.3"}) == [1]
+    assert [dict(point.attributes) for point in result["channel.sources"].datapoints] == [
+        {
+            "dispatcharr.channel.group": "Example Group",
+            "dispatcharr.channel.name": "Example Channel",
+            "dispatcharr.channel.number": 12.5,
+        }
+    ]
+    assert {
+        dict(dp.attributes)["messaging.destination.name"]: dp.value
+        for dp in result["celery.queue.depth"].datapoints
+    } == {"celery": 9, "plugins": 4, "dvr": 2}
+    assert result["celery.queue.depth"].kind == "gauge"
+    assert cleanup
+    assert _SOURCE not in repr(result)
+    assert "server.address" not in repr(result)
+    exposed = _collect(RuntimeConfig(include_source_urls=True))
+    assert _values(exposed, "m3u.account.status", **{"server.address": "example.test"}) == [1]
+    assert "source-canary" not in repr(exposed)
+    assert "synthetic-canary" not in repr(exposed)
+
+
+def test_proxy_collision_and_disconnect_are_gauges(runtime):
+    _, redis, _ = runtime
+    config = RuntimeConfig(
+        include_client_ip=False,
+        client_device_map={"192.0.2.8": "Example TV", "192.0.2.9": "Example TV"},
+    )
+    result = _collect(config)
+    live = {"dispatcharr.stream.type": "live", "dispatcharr.channel.number": 12.5}
+    transfer = result["client.transfer"]
+    assert (transfer.kind, transfer.unit, transfer.is_monotonic) == ("gauge", "By", False)
+    assert _values(result, "client.transfer", **live) == [130]
+    assert _values(result, "client.active", **live) == [2]
+    assert _values(result, "client.connection.duration", **live) == [60.0]
+    assert _values(result, "client.info", **live, **{"user.name": "viewer-example"}) == [1]
+    assert _values(result, "client.transfer.rate", **live, **{"dispatcharr.rate.kind": "avg"}) == [
+        49152.0
+    ]
+    assert _values(
+        result, "client.transfer.rate", **live, **{"dispatcharr.rate.kind": "current"}
+    ) == [65536.0]
+    assert _values(result, "stream.clients", **live) == [2]
+    assert _values(result, "stream.available", **live) == [2]
+    assert _values(result, "stream.failover_index", **live) == [1]
+    assert _values(result, "stream.uptime", **live) == [100.0]
+    assert _values(result, "stream.transfer", **live) == [1000]
+    assert result["stream.transfer"].kind == "gauge"
+    assert _values(result, "stream.fps", **live) == [24.0]
+    assert _values(result, "stream.buffering_speed", **live) == [1.2]
+    assert {
+        dict(dp.attributes)["dispatcharr.stream.bitrate.kind"]: dp.value
+        for dp in result["stream.bitrate"].datapoints
+        if dict(dp.attributes)["dispatcharr.stream.type"] == "live"
+    } == {"video": 2_600_000.0, "transcode": 1_500_000.0, "avg": 80.0, "current": 65536.0}
+    redis.sets[_LIVE_CLIENTS].remove("example-two")
+    redis.hashes[_LIVE_META]["total_bytes"] = "17"
+    after = _collect(config)
+    assert after["client.transfer"].kind == after["stream.transfer"].kind == "gauge"
+    assert _values(after, "client.transfer", **live) == [50]
+    assert _values(after, "client.connection.duration", **live) == [40.0]
+    assert _values(after, "stream.transfer", **live) == [17]
+
+
+def test_proxy_vod_timeshift_and_registry_mode_dimensions(runtime):
+    result = _collect()
+    for kind in ("live", "vod", "timeshift"):
+        assert _values(result, "stream.active", **{"dispatcharr.stream.type": kind}) == [1]
+    vod = {"dispatcharr.stream.type": "vod"}
+    timeshift = {"dispatcharr.stream.type": "timeshift", "dispatcharr.channel.number": 12.5}
+    assert _values(result, "stream.clients", **vod) == [2]
+    assert _values(result, "client.active", **vod) == [1]
+    assert _values(result, "client.transfer", **vod) == [150]
+    assert _values(
+        result,
+        "stream.metadata.info",
+        **vod,
+        **{
+            "dispatcharr.stream.codec.audio": "aac",
+            "dispatcharr.stream.codec.video": "hevc",
+            "dispatcharr.stream.resolution": "1920x1080",
+        },
+    ) == [1]
+    assert _values(result, "stream.transfer", **timeshift) == [500]
+    assert _values(result, "stream.clients", **timeshift) == [2]
+    assert _values(result, "stream.uptime", **timeshift) == [20.0]
+    assert _values(result, "client.transfer", **timeshift) == [500, 500]
+    for canary in (
+        _SOURCE,
+        "omitted-programme-title-canary",
+        "123456789",
+        _TS_ID,
+        "example-one",
+        "dispatcharr.client.id",
+        "idle-session",
+        "user_agent.original",
+    ):
+        assert canary not in repr(result)
+    assert _values(result, "client.transfer", **vod, **{"client.address": "192.0.2.10"}) == [150]
+    assert (
+        _values(result, "client.transfer", **vod, **{"dispatcharr.channel.number": 123456789.0})
+        == []
+    )
+
+    aggregate = _collect(RuntimeConfig(client_identity_mode="channel_aggregate"))
+    assert _values(aggregate, "client.transfer", **timeshift) == [1000]
+    for name in (
+        "client.active",
+        "client.info",
+        "client.connection.duration",
+        "client.transfer",
+        "client.transfer.rate",
+    ):
+        for dp in aggregate[name].datapoints:
+            keys = set(dict(dp.attributes))
+            allowed = {"dispatcharr.channel.number", "dispatcharr.stream.type"}
+            if name == "client.transfer.rate":
+                allowed.add("dispatcharr.rate.kind")
+            assert keys <= allowed
+    full = _collect(RuntimeConfig(client_identity_mode="full_client_id"))
+    assert _values(
+        full,
+        "client.transfer",
+        **vod,
+        **{"dispatcharr.client.id": _VOD.removeprefix("vod_persistent_connection:")},
+    ) == [150]
+    assert all(
+        "dispatcharr.client.id" not in dict(dp.attributes)
+        for dp in full["client.info"].datapoints + full["client.active"].datapoints
+    )
+
+
+def test_optional_snapshots_and_exporter_start_times(runtime, caplog):
+    _, redis, _ = runtime
+    config = RuntimeConfig(
+        include_integration_packet_slapper=True, include_integration_stream_usage=True
+    )
+    assert not any(name.startswith(("speedtest.", "usage.")) for name in _collect(config))
+    redis.values[_PACKET] = json.dumps(
+        {
+            "last_attempt_timestamp_seconds": 20.25,
+            "last_attempt_success": True,
+            "last_success_timestamp_seconds": 17,
+            "last_skip_timestamp_seconds": 15,
+            "result": {
+                "download_mbps": 44,
+                "upload_mbps": 12.5,
+                "latency_ms": 19,
+                "jitter_ms": 3,
+                "server_name": "Example Server",
+                "server_country": "ZZ",
+                "isp": "Example ISP",
+                "server_host": _SOURCE,
+                "packet_loss": 9,
+            },
+        }
+    )
+    usage = {
+        "v": 1,
+        "last_poll": 22.5,
+        "totals": {"in": 51, "out": 42},
+        "periods": {
+            period: {"in": n, "out": n + 1}
+            for n, period in enumerate(("hour", "today", "week", "month"), 1)
+        },
+        "users": {"in": [{"username": "viewer-example", "bytes": 4}]},
+        "channels": {"out": [{"channel": "Example Channel", "bytes": 12}]},
+    }
+    redis.values[_USAGE] = json.dumps(usage)
+    stats = ExporterStats(
+        123,
+        (ExportBatchStats("logs", "success", 7, 0.2),),
+        (ExportDropStats("traces", "timeout", 11),),
+    )
+    result = _collect(config, stats)
+    assert not any(name.startswith(("speedtest.", "usage.")) for name in _collect())
+    assert _values(result, "speedtest.last_attempt_time") == [20]
+    assert _values(result, "speedtest.last_attempt_success") == [1]
+    assert _values(result, "speedtest.last_success_time") == [17]
+    assert _values(result, "speedtest.last_skip_time") == [15]
+    assert _values(
+        result, "speedtest.bandwidth", **{"dispatcharr.speedtest.direction": "upload"}
+    ) == [12_500_000.0]
+    assert _values(
+        result, "speedtest.latency", **{"dispatcharr.speedtest.latency.kind": "jitter"}
+    ) == [0.003]
+    assert _values(
+        result, "speedtest.server.info", **{"dispatcharr.speedtest.isp": "Example ISP"}
+    ) == [1]
+    assert _SOURCE not in repr(result)
+    for name, value in (
+        ("usage.transfer", 51),
+        ("usage.user.transfer", 4),
+        ("usage.channel.transfer", 12),
+    ):
+        series = result[name]
+        assert (series.kind, series.unit, series.is_monotonic) == ("sum", "By", True)
+        assert all(dp.start_time_unix_nano == 0 for dp in series.datapoints)
+        assert value in _values(result, name)
+    assert _values(
+        result,
+        "usage.period.transfer",
+        **{"dispatcharr.usage.period": "week", "network.io.direction": "transmit"},
+    ) == [4]
+    assert result["usage.period.transfer"].kind == "gauge"
+    assert _values(result, "usage.last_poll_time") == [22]
+    assert _values(
+        result,
+        "otel.export.duration",
+        **{"dispatcharr.signal": "logs", "dispatcharr.export.outcome": "success"},
+    ) == [0.2]
+    for name, expected in (("otel.export.batches", 7), ("otel.export.dropped", 11)):
+        series = result[name]
+        assert series.kind == "sum" and series.is_monotonic
+        assert [(dp.value, dp.start_time_unix_nano) for dp in series.datapoints] == [
+            (expected, 123)
+        ]
+    assert _values(result, "instance.info", **{"service.version": "0.34.1"}) == [1]
+    assert (
+        _values(
+            result, "otel.collection.duration", **{"dispatcharr.collector.name": "packet_slapper"}
+        )[0]
+        >= 0
+    )
+    for bad in (
+        "{",
+        "[]",
+        json.dumps({**usage, "periods": {"hour": []}}),
+        json.dumps({**usage, "last_poll": float("nan")}),
+        json.dumps({**usage, "totals": {"in": True, "out": 2}}),
+    ):
+        redis.values[_PACKET] = "{" + _SOURCE
+        redis.values[_USAGE] = bad
+        assert not any(name.startswith(("speedtest.", "usage.")) for name in _collect(config))
+    assert not caplog.records
+
+
+def test_collector_failures_cleanup_and_keep_siblings(runtime, monkeypatch, caplog):
+    models, redis, cleanup = runtime
+
+    class BrokenAccounts:
+        def exclude(self, **_):
+            raise RuntimeError(_SOURCE)
+
+    def broken_proxy(*_):
+        raise RuntimeError(_SOURCE)
+
+    models.M3UAccount.objects = BrokenAccounts()
+    monkeypatch.setattr(_dispatcharr, "load_channel_metadata", broken_proxy)
+    redis.values[_PACKET] = '{"last_attempt_success":false}'
+    result = _collect(RuntimeConfig(include_integration_packet_slapper=True))
+    assert "m3u.account.streams" not in result
+    assert _values(result, "m3u.profile.connections") == [3]
+    assert len(cleanup) == 8  # Five inventory and all three proxy model contexts.
+    assert _values(result, "stream.active", **{"dispatcharr.stream.type": "vod"}) == [1]
+    assert _values(result, "stream.active", **{"dispatcharr.stream.type": "timeshift"}) == [1]
+    assert _values(result, "epg.source.priority") == [8]
+    assert _values(result, "speedtest.last_attempt_success") == [0]
+    assert "m3u_accounts" in caplog.text and "live" in caplog.text
+    assert _SOURCE not in caplog.text
+
+
+def test_shim_and_stop_keep_their_surfaces(runtime):
+    _, _, cleanup = runtime
+    stop = Event()
+    stop.set()
+    assert _collect(stop=stop) == {}
+    assert not cleanup
+    assert metrics.collect_once({"enable_metrics": False}) == []
+    shim = {item["name"]: item for item in metrics.collect_once({"include_client_stats": False})}
+    assert shim["dispatcharr.channel.count"]["datapoints"][0]["value"] == 1
+    assert not any(name.startswith("dispatcharr.client.") for name in shim)
+
+
+def test_legacy_proxy_prefix_uses_the_matching_redis_keys(runtime, monkeypatch):
+    _, redis, _ = runtime
+    metadata = _dispatcharr.load_channel_metadata()
+    monkeypatch.setattr(
+        _dispatcharr, "load_channel_metadata", lambda: replace(metadata, prefix="ts_proxy")
+    )
+    redis.hashes = {
+        key.replace("live:channel:", "ts_proxy:channel:"): value
+        for key, value in redis.hashes.items()
+    }
+    redis.sets = {
+        key.replace("live:channel:", "ts_proxy:channel:"): value
+        for key, value in redis.sets.items()
+    }
+    result = _collect()
+    assert _values(result, "stream.transfer", **{"dispatcharr.stream.type": "live"}) == [1000]
+    assert sorted(_values(result, "client.transfer", **{"dispatcharr.stream.type": "live"})) == [
+        50,
+        80,
+    ]
