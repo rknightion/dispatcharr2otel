@@ -30,12 +30,18 @@ _PACKET = "packet_slapper:prometheus:latest"
 _USAGE = "stream_usage:prometheus:latest"
 
 
-class _Rows(list):
+class _Rows:
+    def __init__(self, rows):
+        self._rows = tuple(rows)
+
+    def __iter__(self):
+        return iter(self._rows)
+
     def all(self):
         return self
 
     def count(self):
-        return len(self)
+        return len(self._rows)
 
     def first(self):
         return next(iter(self), None)

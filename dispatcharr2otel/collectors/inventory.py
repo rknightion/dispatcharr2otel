@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from urllib.parse import urlsplit
 
@@ -28,7 +28,7 @@ _HOST = re.compile(r"[a-z0-9.:_-]{1,253}")
 
 
 @contextmanager
-def orm_models() -> Iterator[Models]:
+def orm_models() -> Generator[Models]:
     """Open the lazy runtime model seam and clean the calling thread on every exit."""
     try:
         yield _dispatcharr.load_models()
