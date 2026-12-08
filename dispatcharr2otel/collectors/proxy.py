@@ -123,7 +123,7 @@ class ProxyCollector:
             sem.METRIC_DISPATCHARR_CLIENT_CONNECTION_DURATION, "s", client.duration, numeric
         )
         self.out.add(
-            sem.METRIC_DISPATCHARR_CLIENT_TRANSFER, "By", client.sent, numeric, combine="sum"
+            sem.METRIC_DISPATCHARR_CLIENT_TRANSFER, "By", client.sent, numeric, combine="max"
         )
         for rate_kind, rate in (
             (sem.VALUE_DISPATCHARR_RATE_KIND_AVG, client.avg),
