@@ -1,0 +1,238 @@
+file_format: definition/2
+
+attribute_groups:
+  - id: dispatcharr.log.container
+    visibility: public
+    stability: development
+    brief: Attributes of a record parsed from the unified Dispatcharr container log.
+    note: >-
+      File records have no event name. The log timestamp, severity and scrubbed message
+      are OTLP LogRecord fields, not attributes. Multiline continuations belong to the body.
+    attributes:
+      - ref: log.file.name
+        requirement_level: required
+        examples: [dispatcharr.log]
+      - ref: log.file.path
+        requirement_level: required
+        examples: [/data/logs/dispatcharr.log]
+      - ref: dispatcharr.log.source
+  - id: dispatcharr.event.channel
+    visibility: internal
+    attributes:
+      - ref: dispatcharr.channel.uuid
+      - ref: dispatcharr.channel.name
+  - id: dispatcharr.event.stream
+    visibility: internal
+    attributes:
+      - ref_group: dispatcharr.event.channel
+      - ref: dispatcharr.stream.id
+  - id: dispatcharr.event.client
+    visibility: internal
+    attributes:
+      - ref_group: dispatcharr.event.channel
+      - ref: dispatcharr.client.id
+      - ref: client.address
+      - ref: user_agent.original
+      - ref: user.name
+  - id: dispatcharr.event.m3u.refresh
+    visibility: internal
+    attributes:
+      - ref: dispatcharr.m3u.account.name
+      - ref: dispatcharr.event.duration
+      - ref: dispatcharr.m3u.streams.created
+      - ref: dispatcharr.m3u.streams.updated
+      - ref: dispatcharr.m3u.streams.stale
+      - ref: dispatcharr.m3u.streams.deleted
+      - ref: dispatcharr.m3u.streams.processed
+  - id: dispatcharr.event.epg.refresh
+    visibility: internal
+    attributes:
+      - ref: dispatcharr.epg.source.name
+      - ref: dispatcharr.epg.programmes
+      - ref: dispatcharr.epg.programmes.skipped
+      - ref: dispatcharr.epg.channels.unmapped
+      - ref: dispatcharr.event.channels
+  - id: dispatcharr.event.download
+    visibility: internal
+    attributes:
+      - ref: dispatcharr.output.profile.name
+      - ref: dispatcharr.event.channels
+      - ref: user.name
+      - ref: client.address
+      - ref: user_agent.original
+  - id: dispatcharr.event.blocked
+    visibility: internal
+    attributes:
+      - ref: dispatcharr.output.profile.name
+      - ref: user.name
+      - ref: client.address
+      - ref: user_agent.original
+      - ref: dispatcharr.event.reason
+  - id: dispatcharr.event.auth
+    visibility: internal
+    attributes:
+      - ref: user.name
+      - ref: client.address
+      - ref: user_agent.original
+  - id: dispatcharr.event.recording.start
+    visibility: internal
+    attributes:
+      - ref_group: dispatcharr.event.channel
+      - ref: dispatcharr.recording.id
+  - id: dispatcharr.event.recording.end
+    visibility: internal
+    attributes:
+      - ref_group: dispatcharr.event.recording.start
+      - ref: dispatcharr.recording.outcome
+      - ref: dispatcharr.recording.bytes_written
+      - ref: dispatcharr.event.reason
+  - id: dispatcharr.event.vod
+    visibility: internal
+    attributes:
+      - ref: dispatcharr.vod.content.uuid
+      - ref: client.address
+      - ref: user.name
+events:
+  - name: dispatcharr.channel.start
+    stability: development
+    brief: A proxy channel started.
+    annotations: {system_event_type: channel_start}
+    attributes: [{ref_group: dispatcharr.event.stream}]
+  - name: dispatcharr.channel.stop
+    stability: development
+    brief: A proxy channel stopped.
+    annotations: {system_event_type: channel_stop}
+    attributes:
+      - ref_group: dispatcharr.event.stream
+      - ref: dispatcharr.event.duration
+  - name: dispatcharr.channel.buffering
+    stability: development
+    brief: A proxy channel buffered its stream.
+    annotations: {system_event_type: channel_buffering}
+    attributes:
+      - ref_group: dispatcharr.event.stream
+      - ref: dispatcharr.stream.buffering_speed
+  - name: dispatcharr.channel.failover
+    stability: development
+    brief: A proxy channel failed over to another stream.
+    annotations: {system_event_type: channel_failover}
+    attributes:
+      - ref_group: dispatcharr.event.stream
+      - ref: dispatcharr.stream.previous.id
+      - ref: dispatcharr.event.reason
+      - ref: dispatcharr.event.duration
+  - name: dispatcharr.channel.reconnect
+    stability: development
+    brief: The proxy attempted or completed a stream reconnection.
+    annotations: {system_event_type: channel_reconnect}
+    attributes:
+      - ref_group: dispatcharr.event.stream
+      - ref: dispatcharr.event.reason
+      - ref: dispatcharr.stream.reconnect.attempt
+      - ref: dispatcharr.stream.reconnect.limit
+  - name: dispatcharr.channel.error
+    stability: development
+    brief: The proxy encountered a channel error.
+    annotations: {system_event_type: channel_error}
+    attributes:
+      - ref_group: dispatcharr.event.stream
+      - ref: dispatcharr.stream.reconnect.attempt
+      - ref: error.type
+  - name: dispatcharr.client.connect
+    stability: development
+    brief: A client connected to a proxy channel.
+    annotations: {system_event_type: client_connect}
+    attributes: [{ref_group: dispatcharr.event.client}]
+  - name: dispatcharr.client.disconnect
+    stability: development
+    brief: A client disconnected from a proxy channel.
+    annotations: {system_event_type: client_disconnect}
+    attributes:
+      - ref_group: dispatcharr.event.client
+      - ref: dispatcharr.event.duration
+      - ref: dispatcharr.client.bytes_sent
+  - name: dispatcharr.recording.start
+    stability: development
+    brief: A DVR recording began.
+    annotations: {system_event_type: recording_start}
+    attributes: [{ref_group: dispatcharr.event.recording.start}]
+  - name: dispatcharr.recording.end
+    stability: development
+    brief: A DVR recording finished or was cancelled.
+    annotations: {system_event_type: recording_end}
+    attributes: [{ref_group: dispatcharr.event.recording.end}]
+  - name: dispatcharr.stream.switch
+    stability: development
+    brief: A proxy channel switched its stream source.
+    annotations: {system_event_type: stream_switch}
+    attributes:
+      - ref_group: dispatcharr.event.stream
+      - ref: dispatcharr.stream.previous.id
+      - ref: dispatcharr.event.reason
+  - name: dispatcharr.m3u.refresh
+    stability: development
+    brief: An M3U account was refreshed.
+    annotations: {system_event_type: m3u_refresh}
+    attributes: [{ref_group: dispatcharr.event.m3u.refresh}]
+  - name: dispatcharr.m3u.download
+    stability: development
+    brief: A client downloaded an M3U playlist.
+    annotations: {system_event_type: m3u_download}
+    attributes: [{ref_group: dispatcharr.event.download}]
+  - name: dispatcharr.m3u.error
+    stability: development
+    brief: Dispatcharr encountered an M3U refresh error.
+    annotations: {system_event_type: m3u_error}
+    attributes: [{ref: dispatcharr.m3u.account.name}, {ref: error.type}]
+  - name: dispatcharr.m3u.blocked
+    stability: development
+    brief: A request for an M3U playlist was blocked.
+    annotations: {system_event_type: m3u_blocked}
+    attributes: [{ref_group: dispatcharr.event.blocked}]
+  - name: dispatcharr.epg.refresh
+    stability: development
+    brief: A programme guide source was refreshed.
+    annotations: {system_event_type: epg_refresh}
+    attributes: [{ref_group: dispatcharr.event.epg.refresh}]
+  - name: dispatcharr.epg.download
+    stability: development
+    brief: A client downloaded a programme guide.
+    annotations: {system_event_type: epg_download}
+    attributes: [{ref_group: dispatcharr.event.download}]
+  - name: dispatcharr.epg.error
+    stability: development
+    brief: Dispatcharr encountered a programme guide refresh error.
+    annotations: {system_event_type: epg_error}
+    attributes: [{ref: dispatcharr.epg.source.name}, {ref: error.type}]
+  - name: dispatcharr.epg.blocked
+    stability: development
+    brief: A request for a programme guide was blocked.
+    annotations: {system_event_type: epg_blocked}
+    attributes: [{ref_group: dispatcharr.event.blocked}]
+  - name: dispatcharr.auth.login_success
+    stability: development
+    brief: A user signed in successfully.
+    annotations: {system_event_type: login_success}
+    attributes: [{ref_group: dispatcharr.event.auth}]
+  - name: dispatcharr.auth.login_failed
+    stability: development
+    brief: A sign-in attempt failed.
+    annotations: {system_event_type: login_failed}
+    attributes:
+      - ref_group: dispatcharr.event.auth
+      - ref: dispatcharr.event.reason
+  - name: dispatcharr.auth.logout
+    stability: development
+    brief: A user signed out.
+    annotations: {system_event_type: logout}
+    attributes: [{ref_group: dispatcharr.event.auth}]
+  - name: dispatcharr.vod.start
+    stability: development
+    brief: A video-on-demand session began.
+    annotations: {system_event_type: vod_start}
+    attributes: [{ref_group: dispatcharr.event.vod}]
+  - name: dispatcharr.vod.stop
+    stability: development
+    brief: A video-on-demand session ended.
+    annotations: {system_event_type: vod_stop}
+    attributes: [{ref_group: dispatcharr.event.vod}]

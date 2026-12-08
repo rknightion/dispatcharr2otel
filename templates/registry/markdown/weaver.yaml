@@ -1,0 +1,13 @@
+whitespace_control:
+  trim_blocks: true
+  lstrip_blocks: true
+  keep_trailing_newline: true
+templates:
+  - template: telemetry.md.j2
+    application_mode: single
+    filter: >-
+      . as $schema | {
+        schema_base_url: ($schema.schema_url | split("/") | .[:-1] | join("/")),
+        dependencies: ($schema.dependency_graph[$schema.schema_url] | map(.schema_url) | sort),
+        registry: .registry
+      }

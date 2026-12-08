@@ -27,6 +27,9 @@ Home = [
 "Telemetry Signals" = "signals.md"
 
 [[site.nav]]
+"Telemetry Reference" = "reference/telemetry.md"
+
+[[site.nav]]
 Architecture = "architecture.md"
 
 [[site.nav]]

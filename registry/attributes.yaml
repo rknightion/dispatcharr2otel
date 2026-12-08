@@ -1,0 +1,334 @@
+file_format: definition/2
+
+attributes:
+  - key: dispatcharr.channel.number
+    type: double
+    stability: development
+    brief: Display number of the channel, including fractional numbers.
+    examples: [12.5]
+  - key: dispatcharr.channel.name
+    type: string
+    stability: development
+    brief: Display name of the channel.
+    examples: [Example Channel]
+  - key: dispatcharr.channel.group
+    type: string
+    stability: development
+    brief: Display name of the channel group.
+    examples: [Example Group]
+  - key: dispatcharr.channel.uuid
+    type: string
+    stability: development
+    brief: Channel UUID for log and trace correlation.
+    examples: [00000000-0000-4000-8000-000000000001]
+  - key: dispatcharr.m3u.account.name
+    type: string
+    stability: development
+    brief: Configured display name of the M3U account.
+    examples: [Example Account]
+  - key: dispatcharr.m3u.account.type
+    type:
+      members:
+        - {id: std, value: STD, stability: development, brief: Standard playlist.}
+        - {id: xc, value: XC, stability: development, brief: XC account.}
+    stability: development
+    brief: M3U account type.
+  - key: dispatcharr.m3u.account.status
+    type:
+      members:
+        - {id: idle, stability: development}
+        - {id: fetching, stability: development}
+        - {id: parsing, stability: development}
+        - {id: error, stability: development}
+        - {id: success, stability: development}
+        - {id: pending_setup, stability: development}
+        - {id: disabled, stability: development}
+    stability: development
+    brief: M3U account refresh status.
+  - key: dispatcharr.m3u.profile.name
+    type: string
+    stability: development
+    brief: Configured display name of the M3U connection profile.
+    examples: [Example Profile]
+  - key: dispatcharr.m3u.streams.created
+    type: int
+    stability: development
+    brief: Number of streams created by the M3U refresh.
+  - key: dispatcharr.m3u.streams.updated
+    type: int
+    stability: development
+    brief: Number of streams updated by the M3U refresh.
+  - key: dispatcharr.m3u.streams.stale
+    type: int
+    stability: development
+    brief: Number of stale streams seen during the M3U refresh.
+  - key: dispatcharr.m3u.streams.deleted
+    type: int
+    stability: development
+    brief: Number of streams deleted by the M3U refresh.
+  - key: dispatcharr.m3u.streams.processed
+    type: int
+    stability: development
+    brief: Total number of streams processed by the M3U refresh.
+  - key: dispatcharr.epg.source.name
+    type: string
+    stability: development
+    brief: Configured display name of the programme guide source.
+    examples: [Example Guide]
+  - key: dispatcharr.epg.source.type
+    type:
+      members:
+        - {id: xmltv, stability: development}
+        - {id: schedules_direct, stability: development}
+        - {id: dummy, stability: development}
+    stability: development
+    brief: Type of programme guide source.
+  - key: dispatcharr.epg.source.status
+    type:
+      members:
+        - {id: idle, stability: development}
+        - {id: fetching, stability: development}
+        - {id: parsing, stability: development}
+        - {id: error, stability: development}
+        - {id: success, stability: development}
+        - {id: disabled, stability: development}
+    stability: development
+    brief: Programme guide source refresh status.
+  - key: dispatcharr.epg.programmes
+    type: int
+    stability: development
+    brief: Number of programme entries processed by a guide refresh.
+  - key: dispatcharr.epg.programmes.skipped
+    type: int
+    stability: development
+    brief: Number of programme entries skipped by a guide refresh.
+  - key: dispatcharr.epg.channels.unmapped
+    type: int
+    stability: development
+    brief: Number of unmapped channels seen during a guide refresh.
+  - key: dispatcharr.stream.type
+    type:
+      members:
+        - {id: live, stability: development}
+        - {id: vod, stability: development}
+        - {id: timeshift, stability: development}
+    stability: development
+    brief: Proxy stream type.
+  - key: dispatcharr.stream.id
+    type: int
+    stability: development
+    brief: Dispatcharr stream row ID for log and trace correlation.
+    examples: [123]
+  - key: dispatcharr.stream.previous.id
+    type: int
+    stability: development
+    brief: Dispatcharr stream row ID before a switch or failover.
+    examples: [122]
+  - key: dispatcharr.stream.bitrate.kind
+    type:
+      members:
+        - {id: video, stability: development}
+        - {id: transcode, stability: development}
+        - {id: avg, stability: development}
+        - {id: current, stability: development}
+    stability: development
+    brief: Which bitrate measurement a stream datapoint represents.
+  - key: dispatcharr.stream.codec.video
+    type: string
+    stability: development
+    brief: Reported video codec.
+    examples: [h264]
+  - key: dispatcharr.stream.codec.audio
+    type: string
+    stability: development
+    brief: Reported audio codec.
+    examples: [aac]
+  - key: dispatcharr.stream.resolution
+    type: string
+    stability: development
+    brief: Reported video dimensions in pixels.
+    examples: [1920x1080]
+  - key: dispatcharr.client.device
+    type: string
+    stability: development
+    brief: Device identity as resolved by the configured client identity policy.
+    examples: [Example Device, unmapped]
+  - key: dispatcharr.client.id
+    type: string
+    stability: development
+    brief: Proxy client session identifier.
+    note: Do not use in metrics except when full client identity is explicitly enabled.
+    examples: [example-client]
+  - key: dispatcharr.rate.kind
+    type:
+      members:
+        - {id: avg, stability: development}
+        - {id: current, stability: development}
+    stability: development
+    brief: Which transfer rate a client datapoint represents.
+  - key: dispatcharr.plugin.enabled
+    type: boolean
+    stability: development
+    brief: Whether the plugin is enabled.
+  - key: dispatcharr.plugin.key
+    type: string
+    stability: development
+    brief: Dispatcharr plugin key.
+    examples: [example-plugin]
+  - key: dispatcharr.plugin.version
+    type: string
+    stability: development
+    brief: Installed Dispatcharr plugin version.
+    examples: [1.2.3]
+  - key: dispatcharr.plugin.repo.name
+    type: string
+    stability: development
+    brief: Configured display name of a plugin repository.
+    examples: [Example Repository]
+  - key: dispatcharr.user.level
+    type: int
+    stability: development
+    brief: Dispatcharr user account level.
+  - key: dispatcharr.collector.name
+    type: string
+    stability: development
+    brief: Name of the metrics collector that ran.
+    examples: [inventory, proxy, integrations]
+  - key: dispatcharr.signal
+    type:
+      members:
+        - {id: metrics, stability: development}
+        - {id: logs, stability: development}
+        - {id: traces, stability: development}
+    stability: development
+    brief: Telemetry signal being exported.
+  - key: dispatcharr.export.outcome
+    type:
+      members:
+        - {id: success, stability: development}
+        - {id: failure, stability: development}
+    stability: development
+    brief: Whether the export batch succeeded.
+  - key: dispatcharr.drop.reason
+    type:
+      members:
+        - {id: timeout, stability: development}
+        - {id: http_4xx, stability: development}
+        - {id: http_5xx, stability: development}
+        - {id: network, stability: development}
+        - {id: redis_overflow, stability: development}
+    stability: development
+    brief: Why a telemetry item was dropped.
+  - key: dispatcharr.speedtest.direction
+    type:
+      members:
+        - {id: download, stability: development}
+        - {id: upload, stability: development}
+    stability: development
+    brief: Speed test traffic direction.
+  - key: dispatcharr.speedtest.latency.kind
+    type:
+      members:
+        - {id: ping, stability: development}
+        - {id: jitter, stability: development}
+    stability: development
+    brief: Which speed test latency measurement is reported.
+  - key: dispatcharr.speedtest.server.name
+    type: string
+    stability: development
+    brief: Display name of the speed test server, not its host address.
+    examples: [Example Test Server]
+  - key: dispatcharr.speedtest.server.country
+    type: string
+    stability: development
+    brief: Reported country of the speed test server.
+    examples: [ZZ]
+  - key: dispatcharr.speedtest.isp
+    type: string
+    stability: development
+    brief: ISP display name reported by the speed test.
+    examples: [Example Network]
+  - key: dispatcharr.usage.period
+    type:
+      members:
+        - {id: hour, stability: development}
+        - {id: today, stability: development}
+        - {id: week, stability: development}
+        - {id: month, stability: development}
+    stability: development
+    brief: Sampling period for a stream usage datapoint.
+  - key: dispatcharr.log.source
+    type: string
+    stability: development
+    brief: Logger name parsed from the unified container log.
+    examples: [example.logger]
+  - key: dispatcharr.session.close_reason
+    type:
+      members:
+        - {id: channel_stop, stability: development}
+        - {id: reconciled_absent, stability: development}
+        - {id: leader_handoff, stability: development}
+    stability: development
+    brief: How a channel session span ended.
+  - key: dispatcharr.event.reason
+    type: string
+    stability: development
+    brief: Scrubbed reason reported for a system event.
+    examples: [connection_closed]
+  - key: dispatcharr.event.duration
+    type: double
+    stability: development
+    brief: Duration reported in the system event details, in seconds.
+    examples: [1.5]
+  - key: dispatcharr.event.channels
+    type: int
+    stability: development
+    brief: Channel count reported in a refresh or download event.
+  - key: dispatcharr.client.bytes_sent
+    type: int
+    stability: development
+    brief: Total bytes sent to the client before disconnection.
+  - key: dispatcharr.stream.buffering_speed
+    type: double
+    stability: development
+    brief: Buffering speed relative to real time.
+  - key: dispatcharr.stream.reconnect.attempt
+    type: int
+    stability: development
+    brief: Reconnect attempt number or attempts made before error.
+  - key: dispatcharr.stream.reconnect.limit
+    type: int
+    stability: development
+    brief: Maximum number of reconnect attempts.
+  - key: dispatcharr.output.profile.name
+    type: string
+    stability: development
+    brief: Display name of the profile selected for playlist or guide output.
+    examples: [Example Output]
+  - key: dispatcharr.recording.id
+    type: int
+    stability: development
+    brief: Dispatcharr recording row ID.
+    examples: [123]
+  - key: dispatcharr.recording.outcome
+    type:
+      members:
+        - {id: success, stability: development}
+        - {id: failed, stability: development}
+        - {id: cancelled, stability: development}
+    stability: development
+    brief: Outcome reported when a DVR recording ends.
+  - key: dispatcharr.recording.bytes_written
+    type: int
+    stability: development
+    brief: Number of bytes written during the DVR recording.
+  - key: dispatcharr.vod.content.uuid
+    type: string
+    stability: development
+    brief: VOD content UUID.
+    examples: [00000000-0000-4000-8000-000000000002]
+  - key: dispatcharr.celery.task.name
+    type: string
+    stability: development
+    brief: Registered name of the Celery task, never its arguments.
+    examples: [example.tasks.refresh]

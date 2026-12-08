@@ -1,0 +1,23 @@
+whitespace_control:
+  trim_blocks: true
+  lstrip_blocks: true
+  keep_trailing_newline: true
+templates:
+  - template: semconv.py.j2
+    file_name: _semconv.py
+    application_mode: single
+    filter: >-
+      . as $schema | .registry | {
+        schema_base_url: ($schema.schema_url | split("/") | .[:-1] | join("/")),
+        attributes: (
+          .attributes + [
+            .entities[] | (.identity[]?, .description[]?)
+          ] + [
+            (.metrics[], .events[], .spans[], .attribute_groups[]) | .attributes[]?
+          ] | unique_by(.key) | sort_by(.key)
+        ),
+        enums: [.attributes[] | select(.type | type == "object")],
+        metrics: (.metrics | sort_by(.name)),
+        events: (.events | sort_by(.name)),
+        spans: (.spans | sort_by(.name.templates[0].pattern))
+      }
