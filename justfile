@@ -61,7 +61,7 @@ gen-semconv:
         mkdir -p docs/reference; \
         cp "$tmp/telemetry.md" docs/reference/telemetry.md
 
-# Validate the registry and reject stale generated files without rewriting them
+# Validate the registry, generated files and actual OTLP payloads
 [group('check')]
 check-semconv:
     .tools/weaver registry check --v2 -r registry/
@@ -71,6 +71,13 @@ check-semconv:
         diff -u dispatcharr2otel/_semconv.py "$tmp/_semconv.py" || stale=1; \
         diff -u docs/reference/telemetry.md "$tmp/telemetry.md" || stale=1; \
         if (( stale )); then echo 'Generated SemConv files differ; run just gen-semconv.' >&2; exit 1; fi
+    python3 -m tools.live_check
+
+# Build, install and reload on a disposable dev host (preview with just --dry-run)
+[confirm]
+[group('build')]
+deploy-dev host remote_dir="/opt/dispatcharr/data/plugins/dispatcharr2otel" api_url="http://127.0.0.1:9191":
+    python3 -m tools.deploy_dev -- {{ quote(host) }} {{ quote(remote_dir) }} {{ quote(api_url) }}
 
 _render-semconv output:
     .tools/weaver registry generate --v2 -r registry/ -t templates/registry python {{ quote(output) }}

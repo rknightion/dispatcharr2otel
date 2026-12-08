@@ -1,25 +1,23 @@
-# Telemetry Signals
+# Telemetry signals
 
-`dispatcharr2otel` targets standard OTLP/HTTP JSON export across four signal areas:
+The plugin exports three signals using OTLP/HTTP binary protobuf. The [generated telemetry reference](reference/telemetry.md) defines the names, units, attributes and migration from `dispatcharr_exporter` v3.4.0. Profiling is not a v0.1.0 signal; the on-demand action is deferred to v0.2.0.
 
 ## Metrics
 
-Collected from the leader-elected persistent service by reading Dispatcharr ORM state, live-proxy Redis state, Celery task state, and plugin health. Emitted to `/v1/metrics` on a configurable interval, with cardinality controls and no source URLs or credentials in attributes.
+The elected service reads Dispatcharr inventory, Redis proxy state and Celery queue depths. It reports live, VOD and catch-up streams and clients, plus exporter health. Use `include_integration_packet_slapper` and `include_integration_stream_usage` to read the corresponding producers' Redis snapshots when available. Per-user and per-channel inventory detail is also opt-in. Configure the export cadence with `metrics_interval_seconds`.
+
+Catch-up client transfer and rate rows retain a legacy approximation: the host can report the same shared upstream observations for each connection, not measured traffic for each client. Do not sum those client rows to get upstream traffic. Use the de-duplicated catch-up stream sample, such as `dispatcharr.stream.transfer`, for the shared total.
+
+By default `client_identity_mode` groups sessions by device and app instead of putting a client ID on every series. `client_device_map` takes precedence over `resolve_client_hostnames`, which enables cached UDP PTR lookups via the container's resolver. Lookups are bounded by a 250 ms budget per miss and eight misses per metrics tick; an unresolved name falls back to the normal identity rules. Use `channel_aggregate` to reduce cardinality further. Enable `full_client_id` only if the added dimensions on numeric client metrics are useful. Review `include_client_ip` separately if your receiver must not retain client IPs in metrics.
 
 ## Logs
 
-Combines two Dispatcharr sources and exports to `/v1/logs`:
+The file tailer follows `/data/logs/dispatcharr.log` across rotation and truncation. It preserves severity and groups continuation lines with their record. The separate `SystemEvent` poller emits named, structured lifecycle records using a field allowlist. `start_from_end` controls where a new cursor begins, not where an existing cursor resumes. `log_poll_interval_seconds` controls the polling cadence.
 
-- **Unified container log tail**: Tails `/data/logs/dispatcharr.log` across log rotations, preserving the canonical severity and source fields written by Dispatcharr's `log_collector.py`.
-- **Structured `SystemEvent` records**: Streams lifecycle events (`channel_start`, `channel_stop`, `channel_failover`, `client_connect`, `stream_switch`, `m3u_refresh`, `epg_refresh`, and DVR events).
+Credentials are scrubbed from recognised log formats even with `include_source_urls` on. Keep it off to hide remaining HTTP(S) URLs in logs and event-derived traces. Where supported, the metric opt-in adds an M3U server hostname, not a provider URL. Structured events can still include client addresses, usernames and user agents where the schema allows them. The metric client-identity controls do not switch off these event fields.
 
 ## Traces
 
-Designed around two complementary layers exported to `/v1/traces`:
+Event-derived spans follow channel playback and clients, including stream switches and failovers. The same pipeline covers M3U and EPG activity, VOD and DVR lifecycle events. Relevant structured logs carry trace and span IDs for correlation.
 
-- **Event-derived lifecycle traces** (default, leader-only): Builds spans from channel playback lifecycles, stream failovers, M3U/EPG refreshes, and DVR jobs without per-worker monkey-patching.
-- **In-process hooks** (opt-in): Public Django signals, database query wrappers, and Celery task signals for request-to-task tracing.
-
-## On-demand Profiles (experimental)
-
-Provides a manual diagnostic action for capturing a short Python stack or allocation sample from the plugin process. Continuous whole-container profiling (covering FFmpeg, PostgreSQL, Nginx, and every uWSGI/Celery worker) is deliberately left to host-side eBPF profilers such as Grafana Alloy `pyroscope.ebpf`.
+Enable both `enable_traces` and `enable_inprocess_traces` to add public Django request and Celery task hooks. Workers put scrubbed spans on a bounded Redis bridge instead of sending OTLP themselves. Celery propagates W3C trace context in task headers and emits `messaging.system.name=celery` with operation `send` or `process`. Django signals provide a scrubbed path and method, not a route template or response status. No middleware or database query wrapper is installed, and neither hook exports request or task bodies.

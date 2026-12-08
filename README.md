@@ -1,35 +1,18 @@
 # dispatcharr2otel
 
-OpenTelemetry plugin for [Dispatcharr](https://github.com/Dispatcharr/Dispatcharr) (`manifest_version: 2`, Dispatcharr `>= v0.34.0`).
+OpenTelemetry plugin for [Dispatcharr](https://github.com/Dispatcharr/Dispatcharr) v0.34.0 or newer. It pushes metrics, logs and traces to an OTLP/HTTP receiver as binary protobuf, with gzip on by default. The manifest v2 ZIP needs no extra Python packages in the Dispatcharr container.
 
-> **Status**: Repository scaffolding and CI are in place. Signal collectors, OTLP transport, and plugin settings are queued for the architecture design phase before implementation.
+- **Metrics** cover inventory, live/VOD/catch-up streams and clients, Celery queues and exporter health. Packet Slapper and Stream Usage snapshots are opt-in. Client device names can use a static map or opt-in UDP PTR lookups.
+- **Logs** combine the rotating container log with structured `SystemEvent` records.
+- **Traces** follow playback, refreshes and recordings from `SystemEvent` records. Optional Django and Celery hooks send spans through Redis to the elected exporter.
 
-## Planned signal scope
+On-demand profiling is deferred to v0.2.0. There is no profiling action in v0.1.0.
 
-- **OTLP Metrics**: Leader-elected persistent service exporting channel, stream, client, M3U, EPG, Celery, and plugin metrics over OTLP/HTTP.
-- **OTLP Logs**: Log tailing of Dispatcharr's unified `/data/logs/dispatcharr.log` plus structured `SystemEvent` records.
-- **OTLP Traces**: Event-derived lifecycle traces (channel playback sessions, stream failovers, M3U/EPG refreshes, DVR recordings) plus optional in-process Django/Celery hooks.
-- **On-demand Profiles (experimental)**: Manual diagnostic profile capture action; continuous profiling remains best handled host-side (for example via Alloy `pyroscope.ebpf`).
+## Get started
 
-## Design constraints
+Install the plugin ZIP, review the requested capabilities and set the OTLP/HTTP base endpoint. See the [setup guide](docs/index.md) and the generated [telemetry reference and exporter migration mapping](docs/reference/telemetry.md).
 
-- **Self-contained pure Python (`>= 3.13`)**: Dispatcharr does not install third-party plugin packages yet, so the packaged plugin uses only Python stdlib and packages already present in Dispatcharr, speaking standard OTLP/HTTP JSON.
-- **Manifest v2 compliant**: Declares explicit capabilities (`persistent_service`, `outbound_network`, `proxy_internals`, `user_data`), uses `context["start_service"]`, and avoids `Dispatcharr/Plugins` CodeQL bypass patterns.
-- **Privacy by default**: Never exports IPTV source URLs, secrets, or unredacted credentials in telemetry attributes.
-
-## Development
-
-Requires [`uv`](https://docs.astral.sh/uv/) and [`just`](https://github.com/casey/just).
-
-```bash
-just setup
-just check
-just package
-```
-
-## Documentation
-
-Project documentation lives in [`docs/`](docs/) and is published on [m7kni.io](https://m7kni.io).
+For development, see the [development guide](docs/development.md). `just check-semconv` checks the registry and generated files, then sends real protobuf from synthetic Dispatcharr sources to the pinned Weaver receiver.
 
 ## Licence
 

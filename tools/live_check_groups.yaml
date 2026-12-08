@@ -1,0 +1,70 @@
+file_format: definition/2
+
+# Weaver 0.29 cannot match an entity to a bare Resource, or a log event
+# definition to a span annotation. These groups attach the existing registry
+# attributes to those wire sample types. They do not define any new attributes.
+attribute_groups:
+  - id: wire.dispatcharr.resource
+    visibility: public
+    stability: development
+    brief: Attributes of the Dispatcharr resource on the wire.
+    attributes:
+      - ref: service.name
+        requirement_level: required
+      - ref: service.instance.id
+        requirement_level: required
+      - ref: service.version
+        requirement_level: required
+      - ref: deployment.environment.name
+        requirement_level: required
+      - ref: telemetry.sdk.name
+        requirement_level: required
+      - ref: telemetry.sdk.version
+        requirement_level: required
+      - ref: telemetry.sdk.language
+        requirement_level: required
+      - ref: service.namespace
+        requirement_level: opt_in
+      - ref: host.name
+        requirement_level: opt_in
+  - id: wire.dispatcharr.stream.switch
+    visibility: public
+    stability: development
+    brief: Attributes on the stream switch span annotation.
+    attributes:
+      - ref_group: dispatcharr.event.stream
+      - ref: dispatcharr.stream.previous.id
+      - ref: dispatcharr.event.reason
+  - id: wire.dispatcharr.channel.failover
+    visibility: public
+    stability: development
+    brief: Attributes on the channel failover span annotation.
+    attributes:
+      - ref_group: dispatcharr.event.stream
+      - ref: dispatcharr.stream.previous.id
+      - ref: dispatcharr.event.reason
+      - ref: dispatcharr.event.duration
+  - id: wire.dispatcharr.channel.buffering
+    visibility: public
+    stability: development
+    brief: Attributes on the channel buffering span annotation.
+    attributes:
+      - ref_group: dispatcharr.event.stream
+      - ref: dispatcharr.stream.buffering_speed
+  - id: wire.dispatcharr.channel.reconnect
+    visibility: public
+    stability: development
+    brief: Attributes on the channel reconnect span annotation.
+    attributes:
+      - ref_group: dispatcharr.event.stream
+      - ref: dispatcharr.event.reason
+      - ref: dispatcharr.stream.reconnect.attempt
+      - ref: dispatcharr.stream.reconnect.limit
+  - id: wire.dispatcharr.channel.error
+    visibility: public
+    stability: development
+    brief: Attributes on the channel error span annotation.
+    attributes:
+      - ref_group: dispatcharr.event.stream
+      - ref: dispatcharr.stream.reconnect.attempt
+      - ref: error.type
