@@ -1,13 +1,761 @@
-"""Pure-Python OTLP/HTTP JSON transport placeholder."""
+"""Bounded OTLP/HTTP binary protobuf encoding and synchronous export."""
 
 from __future__ import annotations
+
+import gzip
+import ssl
+import time
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import suppress
+from dataclasses import dataclass, field
+from datetime import UTC
+from email.message import Message
+from email.utils import parsedate_to_datetime
+from http.client import HTTPException
+from struct import error as StructError
+from struct import pack
+from typing import Final, Literal, Protocol
+from urllib import request
+from urllib.error import HTTPError, URLError
+
+from . import __version__
+from . import _semconv as sem
+from ._dispatcharr import require_outbound_network
+from .config import RuntimeConfig, _endpoint_error
 
 DEFAULT_METRICS_PATH = "/v1/metrics"
 DEFAULT_LOGS_PATH = "/v1/logs"
 DEFAULT_TRACES_PATH = "/v1/traces"
 DEFAULT_PROFILES_PATH = "/v1development/profiles"
 
+MAX_PROTOBUF_BYTES: Final = 1_000_000
+_MAX_RESPONSE_BYTES: Final = 65_536
+_RETRY_DELAY: Final = 0.5
+_RETRYABLE: Final = frozenset({429, 502, 503, 504})
+
+AttrValue = str | int | float | bool
+Attributes = tuple[tuple[str, AttrValue], ...]
+Signal = Literal["metrics", "logs", "traces"]
+Outcome = Literal["success", "failure"]
+DropReason = Literal["http_4xx", "http_5xx", "network", "timeout"]
+
+
+class StopEvent(Protocol):
+    def is_set(self) -> bool: ...
+    def wait(self, timeout: float, /) -> bool: ...
+
+
+@dataclass(frozen=True)
+class MetricDataPoint:
+    attributes: Attributes
+    time_unix_nano: int
+    value: int | float
+    start_time_unix_nano: int = 0
+
+
+@dataclass(frozen=True)
+class MetricSeries:
+    name: str
+    description: str
+    unit: str
+    kind: Literal["gauge", "sum"]
+    datapoints: tuple[MetricDataPoint, ...]
+    is_monotonic: bool = False
+
+
+@dataclass(frozen=True)
+class LogRecordData:
+    time_unix_nano: int
+    severity_number: int
+    severity_text: str
+    body: str
+    attributes: Attributes
+    event_name: str = ""
+    trace_id: bytes = b""
+    span_id: bytes = b""
+    observed_time_unix_nano: int = 0
+
+
+@dataclass(frozen=True)
+class SpanEventData:
+    time_unix_nano: int
+    name: str
+    attributes: Attributes
+
+
+@dataclass(frozen=True)
+class SpanData:
+    trace_id: bytes
+    span_id: bytes
+    parent_span_id: bytes
+    name: str
+    kind: int
+    start_time_unix_nano: int
+    end_time_unix_nano: int
+    attributes: Attributes
+    events: tuple[SpanEventData, ...] = ()
+    status_code: int = 0
+    status_message: str = ""
+
 
 def signal_url(base_endpoint: str, signal_path: str) -> str:
     """Join an OTLP/HTTP base endpoint and signal path without duplicate slashes."""
     return f"{base_endpoint.rstrip('/')}/{signal_path.lstrip('/')}"
+
+
+# Field numbers and wire types follow opentelemetry-proto v1.10.0.
+# The tests pin independent fixtures against that revision's .proto definitions.
+def _varint(value: int) -> bytes:
+    if not 0 <= value < 1 << 64:
+        raise ValueError("Invalid unsigned protobuf integer.")
+    result = bytearray()
+    while value >= 128:
+        result.append((value & 127) | 128)
+        value >>= 7
+    result.append(value)
+    return bytes(result)
+
+
+def _message(field: int, data: bytes | bytearray) -> bytes:
+    return _varint(field << 3 | 2) + _varint(len(data)) + data
+
+
+def _bytes(field: int, value: bytes) -> bytes:
+    return _message(field, value) if value else b""
+
+
+def _text(field: int, value: str) -> bytes:
+    return _bytes(field, value.encode("utf-8"))
+
+
+def _uint(field: int, value: int) -> bytes:
+    return _varint(field << 3) + _varint(value) if value else b""
+
+
+def _fixed64(field: int, value: int) -> bytes:
+    return _varint(field << 3 | 1) + pack("<Q", value) if value else b""
+
+
+def _any_value(value: AttrValue) -> bytes:
+    # Oneof values must retain their type even for empty string, zero or false.
+    if isinstance(value, str):
+        return _message(1, value.encode("utf-8"))
+    if isinstance(value, bool):
+        return b"\x10" + _varint(int(value))
+    if isinstance(value, int):
+        if not -(1 << 63) <= value < 1 << 63:
+            raise ValueError("Invalid signed protobuf integer.")
+        return b"\x18" + _varint(value % (1 << 64))
+    return b"\x21" + pack("<d", value)
+
+
+def _attributes(field: int, attributes: Attributes) -> bytes:
+    return b"".join(
+        _message(field, _text(1, key) + _message(2, _any_value(value))) for key, value in attributes
+    )
+
+
+def _point(point: MetricDataPoint) -> bytes:
+    value = (
+        b"\x31" + pack("<q", point.value)
+        if isinstance(point.value, int)
+        else b"\x21" + pack("<d", point.value)
+    )
+    return (
+        _fixed64(2, point.start_time_unix_nano)
+        + _fixed64(3, point.time_unix_nano)
+        + value
+        + _attributes(7, point.attributes)
+    )
+
+
+@dataclass(frozen=True)
+class _MetricGroup:
+    metadata: bytes
+    field: int
+    suffix: bytes
+
+    def encode(self, points: bytes | bytearray) -> bytes:
+        return _message(2, self.metadata + _message(self.field, points + self.suffix))
+
+    def size(self, points_size: int) -> int:
+        return _message_size(len(self.metadata) + _message_size(points_size + len(self.suffix)))
+
+
+def _metric_group(series: MetricSeries) -> _MetricGroup:
+    metadata = _text(1, series.name) + _text(2, series.description) + _text(3, series.unit)
+    if series.kind == "gauge":
+        return _MetricGroup(metadata, 5, b"")
+    return _MetricGroup(metadata, 7, _uint(2, 2) + _uint(3, int(series.is_monotonic)))
+
+
+def _log(record: LogRecordData) -> bytes:
+    return (
+        _fixed64(1, record.time_unix_nano)
+        + _uint(2, record.severity_number)
+        + _text(3, record.severity_text)
+        + _message(5, _any_value(record.body))
+        + _attributes(6, record.attributes)
+        + _bytes(9, record.trace_id)
+        + _bytes(10, record.span_id)
+        + _fixed64(11, record.observed_time_unix_nano)
+        + _text(12, record.event_name)
+    )
+
+
+def _span_event(event: SpanEventData) -> bytes:
+    return (
+        _fixed64(1, event.time_unix_nano) + _text(2, event.name) + _attributes(3, event.attributes)
+    )
+
+
+def _span(span: SpanData) -> bytes:
+    status = _text(2, span.status_message) + _uint(3, span.status_code)
+    return (
+        _bytes(1, span.trace_id)
+        + _bytes(2, span.span_id)
+        + _bytes(4, span.parent_span_id)
+        + _text(5, span.name)
+        + _uint(6, span.kind)
+        + _fixed64(7, span.start_time_unix_nano)
+        + _fixed64(8, span.end_time_unix_nano)
+        + _attributes(9, span.attributes)
+        + b"".join(_message(11, _span_event(event)) for event in span.events)
+        + _bytes(15, status)
+    )
+
+
+def _message_size(body_size: int) -> int:
+    # All length-delimited wrapper field numbers in the chunk size calculation fit one byte.
+    return 1 + max(1, (body_size.bit_length() + 6) // 7) + body_size
+
+
+class _Envelope:
+    def __init__(self, resource_attrs: Attributes, schema_url: str) -> None:
+        self.resource = _message(1, _attributes(1, resource_attrs))
+        self.schema = _text(3, schema_url)
+        self.scope = _message(1, _text(1, "dispatcharr2otel") + _text(2, __version__))
+
+    def size(self, items_size: int) -> int:
+        scope_size = _message_size(len(self.scope) + items_size + len(self.schema))
+        return _message_size(len(self.resource) + scope_size + len(self.schema))
+
+    def encode(self, items: bytes | bytearray) -> bytes:
+        if not items:
+            return b""  # Empty Export*ServiceRequest, not an empty resource envelope.
+        scope = _message(2, self.scope + items + self.schema)
+        return _message(1, self.resource + scope + self.schema)
+
+
+def encode_metrics_request(
+    resource_attrs: Attributes,
+    series_list: Sequence[MetricSeries],
+    schema_url: str = sem.SCHEMA_URL,
+) -> bytes:
+    """Encode one metrics request, without transport chunking or compression."""
+    items = (
+        _metric_group(series).encode(
+            b"".join(_message(1, _point(point)) for point in series.datapoints)
+        )
+        for series in series_list
+        if series.datapoints
+    )
+    return _Envelope(resource_attrs, schema_url).encode(b"".join(items))
+
+
+def encode_logs_request(
+    resource_attrs: Attributes, records: Sequence[LogRecordData], schema_url: str = sem.SCHEMA_URL
+) -> bytes:
+    """Encode one logs request, without transport chunking or compression."""
+    return _Envelope(resource_attrs, schema_url).encode(
+        b"".join(_message(2, _log(r)) for r in records)
+    )
+
+
+def encode_traces_request(
+    resource_attrs: Attributes, spans: Sequence[SpanData], schema_url: str = sem.SCHEMA_URL
+) -> bytes:
+    """Encode one traces request, without transport chunking or compression."""
+    return _Envelope(resource_attrs, schema_url).encode(
+        b"".join(_message(2, _span(s)) for s in spans)
+    )
+
+
+def _metric_items(
+    series_list: Sequence[MetricSeries],
+) -> Iterator[tuple[_MetricGroup | None, bytes]]:
+    for series in series_list:
+        group = _metric_group(series)
+        for point in series.datapoints:
+            yield group, _message(1, _point(point))
+
+
+@dataclass
+class _ChunkBuffer:
+    envelope: _Envelope
+    count: int = 0
+    entries: bytearray = field(default_factory=bytearray)
+    group: _MetricGroup | None = None
+    points: bytearray = field(default_factory=bytearray)
+
+    def size_with(self, group: _MetricGroup | None, item: bytes) -> int:
+        if group is None:
+            size = len(self.entries) + len(item)
+        elif group is self.group:
+            size = len(self.entries) + group.size(len(self.points) + len(item))
+        else:
+            size = len(self.entries) + group.size(len(item))
+            if self.group is not None:
+                size += self.group.size(len(self.points))
+        return self.envelope.size(size)
+
+    def add(self, group: _MetricGroup | None, item: bytes) -> None:
+        if group is not self.group:
+            self.flush_group()
+            self.group = group
+        if group is None:
+            self.entries.extend(item)
+        else:
+            self.points.extend(item)
+        self.count += 1
+
+    def flush_group(self) -> None:
+        if self.group is not None:
+            self.entries.extend(self.group.encode(self.points))
+            self.group = None
+            self.points.clear()
+
+    def encode(self) -> bytes:
+        self.flush_group()
+        return self.envelope.encode(self.entries)
+
+
+def _chunks(
+    envelope: _Envelope, items: Iterable[tuple[_MetricGroup | None, bytes]], limit: int
+) -> Iterator[tuple[bytes | None, int]]:
+    buffer = _ChunkBuffer(envelope)
+    for group, item in items:
+        if buffer.size_with(group, item) > MAX_PROTOBUF_BYTES:
+            if buffer.count:
+                yield buffer.encode(), buffer.count
+                buffer = _ChunkBuffer(envelope)
+            if buffer.size_with(group, item) > MAX_PROTOBUF_BYTES:
+                yield None, 1  # Do not silently skip an item and ACK the following cursors.
+                return
+        buffer.add(group, item)
+        if buffer.count == limit:
+            yield buffer.encode(), buffer.count
+            buffer = _ChunkBuffer(envelope)
+    if buffer.count:
+        yield buffer.encode(), buffer.count
+
+
+@dataclass(frozen=True)
+class ExportBatchStats:
+    signal: Signal
+    outcome: Outcome
+    count: int
+    latest_duration_seconds: float
+
+
+@dataclass(frozen=True)
+class ExportDropStats:
+    signal: Signal
+    reason: DropReason
+    count: int
+
+
+@dataclass(frozen=True)
+class ExporterStats:
+    start_time_unix_nano: int
+    batches: tuple[ExportBatchStats, ...] = ()
+    dropped: tuple[ExportDropStats, ...] = ()
+    auth_paused: bool = False
+    rejected_items: int = 0
+    oversized_items: int = 0
+
+
+@dataclass(frozen=True)
+class _Attempt:
+    ok: bool = False
+    reason: DropReason | None = None
+    status: int | None = None
+    retryable: bool = False
+    rejected: int = 0
+    retry_after: float = 0.0
+
+
+class _NoRedirect(request.HTTPRedirectHandler):
+    # Decline before parsing Location. The default error handler raises for the original response.
+    def http_error_302(self, req, fp, code, msg, headers) -> None:
+        return None
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+def _read_varint(body: bytes, offset: int) -> tuple[int, int]:
+    value = 0
+    for shift in range(0, 64, 7):
+        if offset == len(body):
+            break
+        byte = body[offset]
+        offset += 1
+        value |= (byte & 127) << shift
+        if byte < 128 and value < (1 << 64):
+            return value, offset
+    raise ValueError("Invalid OTLP response.")
+
+
+def _response_fields(body: bytes) -> Iterator[tuple[int, int, int | bytes]]:
+    offset = 0
+    while offset < len(body):
+        tag, offset = _read_varint(body, offset)
+        field, wire = tag >> 3, tag & 7
+        if not field or field >= 1 << 29:
+            raise ValueError("Invalid OTLP response.")
+        if wire == 0:
+            value, offset = _read_varint(body, offset)
+            yield field, wire, value
+            continue
+        if wire == 2:
+            size, offset = _read_varint(body, offset)
+        elif wire in {1, 5}:
+            size = 8 if wire == 1 else 4
+        else:
+            raise ValueError("Invalid OTLP response.")
+        if offset + size > len(body):
+            raise ValueError("Invalid OTLP response.")
+        yield field, wire, body[offset : offset + size]
+        offset += size
+
+
+def _rejected_items(body: bytes) -> int:
+    # All three v1.10.0 Export*ServiceResponse messages carry partial_success (1),
+    # with rejected count (1) and a text message (2). Never use the message in diagnostics.
+    # For duplicate fields, protobuf's singular scalar semantics are last value wins.
+    rejected = 0
+    for number, wire, nested in _response_fields(body):
+        if (number, wire) == (1, 2) and isinstance(nested, bytes):
+            for child_number, child_wire, value in _response_fields(nested):
+                if (child_number, child_wire) == (1, 0) and isinstance(value, int):
+                    if value >= 1 << 63:
+                        raise ValueError("Invalid OTLP response.")
+                    rejected = value
+    return rejected
+
+
+def _retry_after_seconds(headers: Message) -> float:
+    values = headers.get_all("Retry-After")
+    if not values or len(values) != 1 or not isinstance(values[0], str):
+        return 0.0
+    value = values[0].strip(" \t")
+    if not value.isascii() or not value.isprintable():
+        return 0.0
+    if value.isdecimal():
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except ValueError:
+        return 0.0
+    # The obsolete asctime HTTP-date form has no zone but is still UTC.
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max(0.0, when.timestamp() - time.time())
+
+
+def _http_failure(status: int, headers: Message) -> _Attempt:
+    reason: DropReason = "http_5xx" if status >= 500 else "http_4xx" if status >= 400 else "network"
+    return _Attempt(
+        reason=reason,
+        status=status,
+        retryable=status in _RETRYABLE,
+        retry_after=_retry_after_seconds(headers) if status in (429, 503) else 0.0,
+    )
+
+
+class OtlpHttpExporter:
+    """One synchronous exporter per leader generation. Not shared across threads."""
+
+    def __init__(self, config: RuntimeConfig, resource_attrs: Attributes = ()) -> None:
+        self._config = config
+        self._resource_attrs = resource_attrs
+        self._opener: request.OpenerDirector | None = None
+        self._auth_paused = False
+        self._deferred: dict[Signal, tuple[float, DropReason]] = {}
+        self._started = time.time_ns()
+        self._batches: dict[tuple[Signal, Outcome], tuple[int, float]] = {}
+        self._dropped: dict[tuple[Signal, DropReason], int] = {}
+        self._rejected = 0
+        self._oversized = 0
+
+    def update_config(self, config: RuntimeConfig, resource_attrs: Attributes) -> None:
+        """Replace settings and resource; only a settings change clears auth pause."""
+        if config != self._config:
+            self._auth_paused = False
+            self._opener = None
+        if config.otlp_endpoint != self._config.otlp_endpoint:
+            self._deferred.clear()
+        self._config = config
+        self._resource_attrs = resource_attrs
+
+    def stats_snapshot(self) -> ExporterStats:
+        """Return immutable counters and latest timings, with no inputs or response text."""
+        return ExporterStats(
+            self._started,
+            tuple(ExportBatchStats(*key, *value) for key, value in sorted(self._batches.items())),
+            tuple(ExportDropStats(*key, count) for key, count in sorted(self._dropped.items())),
+            self._auth_paused,
+            self._rejected,
+            self._oversized,
+        )
+
+    def export_metrics(self, series: Sequence[MetricSeries], stop_event: StopEvent) -> bool:
+        """Return True only if all datapoints were acknowledged."""
+        return self._export(
+            "metrics",
+            DEFAULT_METRICS_PATH,
+            _metric_items(series),
+            sum(len(s.datapoints) for s in series),
+            500,
+            stop_event,
+        )
+
+    def export_logs(
+        self,
+        records: Sequence[LogRecordData],
+        stop_event: StopEvent,
+        *,
+        on_chunk_ack: Callable[[int], None] | None = None,
+    ) -> bool:
+        """On each full ACK call on_chunk_ack with the cumulative exclusive record index."""
+        return self._export(
+            "logs",
+            DEFAULT_LOGS_PATH,
+            ((None, _message(2, _log(r))) for r in records),
+            len(records),
+            500,
+            stop_event,
+            on_chunk_ack=on_chunk_ack,
+        )
+
+    def export_traces(
+        self,
+        spans: Sequence[SpanData],
+        stop_event: StopEvent,
+        *,
+        deadline_seconds: float | None = None,
+        max_retries: int = 1,
+    ) -> bool:
+        """Export spans with a shared relative deadline; at most one retry per chunk."""
+        return self._export(
+            "traces",
+            DEFAULT_TRACES_PATH,
+            ((None, _message(2, _span(s))) for s in spans),
+            len(spans),
+            256,
+            stop_event,
+            deadline_seconds=deadline_seconds,
+            max_retries=max_retries,
+        )
+
+    def _validation_error(self) -> str | None:
+        return self._config.validation_error or _endpoint_error(self._config.otlp_endpoint)
+
+    def _export(
+        self,
+        signal: Signal,
+        path: str,
+        items: Iterable[tuple[_MetricGroup | None, bytes]],
+        count: int,
+        limit: int,
+        stop_event: StopEvent,
+        *,
+        on_chunk_ack: Callable[[int], None] | None = None,
+        deadline_seconds: float | None = None,
+        max_retries: int = 1,
+    ) -> bool:
+        if not count:
+            return True
+        if self._validation_error() or stop_event.is_set():
+            return False
+        if self._auth_paused:
+            self._drop(signal, "http_4xx", count)
+            return False
+        if deferred := self._deferred.get(signal):
+            not_before, reason = deferred
+            if time.monotonic() < not_before:
+                self._drop(signal, reason, count)
+                return False
+            del self._deferred[signal]
+        deadline = None if deadline_seconds is None else time.monotonic() + deadline_seconds
+        acknowledged = 0
+        try:
+            envelope = _Envelope(self._resource_attrs, sem.SCHEMA_URL)
+        except (UnicodeError, ValueError, StructError):
+            return False
+        chunks = _chunks(envelope, items, limit)
+        while not stop_event.is_set():
+            if deadline is not None and not time.monotonic() < deadline:
+                self._drop(signal, "timeout", count - acknowledged)
+                return False
+            try:
+                payload, size = next(chunks)
+            except StopIteration:
+                return acknowledged == count
+            except (UnicodeError, ValueError, StructError):
+                return False
+            if payload is None:
+                self._oversized += 1
+                return False
+            if stop_event.is_set():
+                return False
+            attempt = self._send(signal, path, payload, stop_event, deadline, max_retries)
+            if not attempt.ok:
+                if attempt.reason is not None:
+                    self._drop(signal, attempt.reason, count - acknowledged)
+                self._rejected += attempt.rejected
+                return False
+            acknowledged += size
+            if on_chunk_ack is not None:
+                on_chunk_ack(acknowledged)
+            if acknowledged == count:
+                return True
+        return False
+
+    def _drop(self, signal: Signal, reason: DropReason, count: int) -> None:
+        key = (signal, reason)
+        self._dropped[key] = self._dropped.get(key, 0) + count
+
+    def _send(
+        self,
+        signal: Signal,
+        path: str,
+        payload: bytes,
+        stop_event: StopEvent,
+        deadline: float | None,
+        max_retries: int,
+    ) -> _Attempt:
+        data = self._compress(payload)
+        retries = int(max_retries > 0)
+        for attempt_index in range(1 + retries):
+            if stop_event.is_set():
+                return _Attempt()
+            started = time.monotonic()
+            if deadline is not None and not started < deadline:
+                return _Attempt(reason="timeout")
+            result = self._post(path, data, deadline=deadline, stop_event=stop_event)
+            outcome: Outcome = "success" if result.ok else "failure"
+            key = (signal, outcome)
+            previous = self._batches.get(key, (0, 0.0))[0]
+            finished = time.monotonic()
+            self._batches[key] = (previous + 1, finished - started)
+            if result.status in (401, 403):
+                self._auth_paused = True
+            if result.retry_after > 0 and result.reason is not None:
+                # Remember backpressure even on the last attempt, without extending the wait.
+                self._deferred[signal] = (finished + result.retry_after, result.reason)
+                if result.retry_after > _RETRY_DELAY:
+                    return result
+            if not result.retryable or attempt_index == retries:
+                return result
+            if deadline is not None and deadline - time.monotonic() <= _RETRY_DELAY:
+                return result
+            if stop_event.is_set() or stop_event.wait(_RETRY_DELAY):
+                return result
+        return _Attempt()  # The bounded loop always returns on its final attempt.
+
+    def _compress(self, payload: bytes) -> bytes:
+        if self._config.otlp_compression == "gzip":
+            return gzip.compress(payload, compresslevel=1, mtime=0)
+        return payload
+
+    def _post(
+        self,
+        path: str,
+        data: bytes,
+        *,
+        deadline: float | None = None,
+        stop_event: StopEvent | None = None,
+        probe: bool = False,
+    ) -> _Attempt:
+        try:
+            if self._opener is None:
+                tls = ssl.create_default_context(cafile=self._config.otlp_ca_bundle or None)
+                # urlopen's default redirect handler follows POST redirects as GETs. An
+                # isolated opener avoids leaking headers and falsely ACKing a redirect.
+                self._opener = request.build_opener(
+                    request.ProxyHandler({}), request.HTTPSHandler(context=tls), _NoRedirect()
+                )
+        except (OSError, ValueError):
+            return _Attempt(reason="network")
+        try:
+            headers = dict(self._config.otlp_headers)
+            headers["Content-Type"] = "application/x-protobuf"
+            if self._config.otlp_compression == "gzip":
+                headers["Content-Encoding"] = "gzip"
+            req = request.Request(
+                signal_url(self._config.otlp_endpoint, path),
+                data=data,
+                headers=headers,
+                method="POST",
+            )
+            require_outbound_network()
+            if stop_event is not None and stop_event.is_set():
+                return _Attempt()
+            timeout = self._config.export_timeout_seconds
+            if deadline is not None:
+                timeout = min(timeout, deadline - time.monotonic())
+                if timeout <= 0:
+                    return _Attempt(reason="timeout")
+            with self._opener.open(req, timeout=timeout) as response:
+                if not 200 <= response.status < 300:
+                    return _http_failure(response.status, response.headers)
+                if probe:
+                    return _Attempt(ok=True)
+                # Inspect only the bounded protobuf ACK, not the diagnostic text.
+                body = bytearray()
+                while len(body) <= _MAX_RESPONSE_BYTES and response.length != 0:
+                    if stop_event is not None and stop_event.is_set():
+                        return _Attempt()
+                    if deadline is not None and time.monotonic() >= deadline:
+                        return _Attempt(reason="timeout")
+                    fragment = response.read1(_MAX_RESPONSE_BYTES + 1 - len(body))
+                    if not fragment:
+                        if response.length:  # read1() can return EOF before Content-Length.
+                            return _Attempt(reason="network", retryable=True)
+                        break
+                    body.extend(fragment)
+                if len(body) > _MAX_RESPONSE_BYTES:
+                    return _Attempt(reason="network")
+                rejected = _rejected_items(bytes(body))
+                return _Attempt(ok=not rejected, rejected=rejected)
+        except HTTPError as error:
+            with suppress(OSError):
+                error.close()
+            return _http_failure(error.code, error.headers)
+        except URLError as error:
+            if isinstance(error.reason, TimeoutError):
+                return _Attempt(reason="timeout", retryable=True)
+            return _Attempt(reason="network", retryable=not isinstance(error.reason, ssl.SSLError))
+        except TimeoutError:
+            return _Attempt(reason="timeout", retryable=True)
+        except (ssl.SSLError, PermissionError, ValueError):
+            return _Attempt(reason="network")
+        except (OSError, HTTPException):
+            return _Attempt(reason="network", retryable=True)
+
+
+def test_connection(config: RuntimeConfig) -> dict[str, str]:
+    """POST an empty metrics request, returning a fixed, secret-free diagnostic."""
+    exporter = OtlpHttpExporter(config)
+    if error := exporter._validation_error():
+        return {"status": "error", "message": error}
+    result = exporter._post(DEFAULT_METRICS_PATH, exporter._compress(b""), probe=True)
+    if result.ok:
+        return {"status": "ok", "message": "The collector accepted an empty OTLP metrics request."}
+    if result.status in (401, 403):
+        return {
+            "status": "error",
+            "message": "The collector denied access. Check OTLP credentials.",
+        }
+    return {"status": "error", "message": "The collector did not accept the OTLP metrics request."}
