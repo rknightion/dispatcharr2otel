@@ -378,6 +378,77 @@ def test_retryable_statuses_get_at_most_one_retry_and_abort_rest_of_tick(
     assert "synthetic-body-canary" not in repr(stats)
 
 
+@pytest.mark.parametrize(
+    ("status", "retry_after"), [(429, "60"), (503, "Thu, 01 Jan 1970 00:17:40 GMT")]
+)
+def test_retry_after_defers_only_throttled_signal_until_eligible(
+    wire_server: WireServer, monkeypatch: pytest.MonkeyPatch, status: int, retry_after: str
+) -> None:
+    now = 50.0
+    monkeypatch.setattr(
+        otlp,
+        "time",
+        SimpleNamespace(monotonic=lambda: now, time=lambda: 1_000.0, time_ns=otlp.time.time_ns),
+    )
+    wire_server.reply(status, **{"Retry-After": retry_after})
+    exporter = wire_server.exporter()
+    stop = StopProbe()
+    acks: list[int] = []
+
+    assert not exporter.export_logs([_LOG], stop, on_chunk_ack=acks.append)
+    assert [path for path, _, _ in wire_server.received] == ["/otlp/v1/logs"]
+    assert stop.waits == [] and acks == []
+
+    now = 109.0
+    assert not exporter.export_logs([_LOG], stop, on_chunk_ack=acks.append)
+    assert exporter.export_metrics([_GAUGE], stop)
+    assert [path for path, _, _ in wire_server.received] == ["/otlp/v1/logs", "/otlp/v1/metrics"]
+    assert stop.waits == [] and acks == []
+
+    now = 110.0
+    assert exporter.export_logs([_LOG], stop, on_chunk_ack=acks.append)
+    assert [path for path, _, _ in wire_server.received] == [
+        "/otlp/v1/logs",
+        "/otlp/v1/metrics",
+        "/otlp/v1/logs",
+    ]
+    assert wire_server.received[-1][2] == wire_server.received[0][2]
+    assert stop.waits == [] and acks == [1]
+
+
+@pytest.mark.parametrize(("status", "retry_after"), [(429, "0"), (503, "-60"), (502, "60")])
+def test_retry_after_keeps_short_retry_without_applicable_delay(
+    wire_server: WireServer, status: int, retry_after: str
+) -> None:
+    wire_server.reply(status, **{"Retry-After": retry_after})
+    stop = StopProbe()
+    assert wire_server.exporter().export_logs([_LOG], stop)
+    assert [path for path, _, _ in wire_server.received] == ["/otlp/v1/logs"] * 2
+    assert stop.waits == [0.5]
+
+
+def test_retry_after_from_final_attempt_still_defers_traces(
+    wire_server: WireServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 50.0
+    monkeypatch.setattr(otlp.time, "monotonic", lambda: now)
+    wire_server.reply(503)
+    wire_server.reply(503, **{"Retry-After": "60"})
+    exporter = wire_server.exporter()
+    stop = StopProbe()
+    assert not exporter.export_traces([_SPAN], stop, deadline_seconds=1.5)
+    assert stop.waits == [0.5] and len(wire_server.received) == 2
+    assert not exporter.export_traces([_SPAN], stop, deadline_seconds=1.5, max_retries=0)
+    assert len(wire_server.received) == 2
+
+    now = 110.0
+    assert not exporter.export_traces([_SPAN], StopProbe(stopped=True))
+    assert not exporter.export_traces([_SPAN], stop, deadline_seconds=0)
+    assert len(wire_server.received) == 2
+    assert exporter.export_traces([_SPAN], stop, deadline_seconds=1.5, max_retries=0)
+    assert stop.waits == [0.5] and len(wire_server.received) == 3
+
+
 def test_a_retry_can_ack_the_chunk_but_a_later_failure_cannot(wire_server: WireServer) -> None:
     wire_server.reply(429)
     wire_server.reply(200)

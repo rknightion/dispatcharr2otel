@@ -8,6 +8,9 @@ import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
+from datetime import UTC
+from email.message import Message
+from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 from struct import error as StructError
 from struct import pack
@@ -113,7 +116,7 @@ def _varint(value: int) -> bytes:
     return bytes(result)
 
 
-def _message(field: int, data: bytes) -> bytes:
+def _message(field: int, data: bytes | bytearray) -> bytes:
     return _varint(field << 3 | 2) + _varint(len(data)) + data
 
 
@@ -379,6 +382,7 @@ class _Attempt:
     status: int | None = None
     retryable: bool = False
     rejected: int = 0
+    retry_after: float = 0.0
 
 
 class _NoRedirect(request.HTTPRedirectHandler):
@@ -440,9 +444,33 @@ def _rejected_items(body: bytes) -> int:
     return rejected
 
 
-def _http_failure(status: int) -> _Attempt:
+def _retry_after_seconds(headers: Message) -> float:
+    values = headers.get_all("Retry-After")
+    if not values or len(values) != 1 or not isinstance(values[0], str):
+        return 0.0
+    value = values[0].strip(" \t")
+    if not value.isascii() or not value.isprintable():
+        return 0.0
+    if value.isdecimal():
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except ValueError:
+        return 0.0
+    # The obsolete asctime HTTP-date form has no zone but is still UTC.
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max(0.0, when.timestamp() - time.time())
+
+
+def _http_failure(status: int, headers: Message) -> _Attempt:
     reason: DropReason = "http_5xx" if status >= 500 else "http_4xx" if status >= 400 else "network"
-    return _Attempt(reason=reason, status=status, retryable=status in _RETRYABLE)
+    return _Attempt(
+        reason=reason,
+        status=status,
+        retryable=status in _RETRYABLE,
+        retry_after=_retry_after_seconds(headers) if status in (429, 503) else 0.0,
+    )
 
 
 class OtlpHttpExporter:
@@ -453,6 +481,7 @@ class OtlpHttpExporter:
         self._resource_attrs = resource_attrs
         self._opener: request.OpenerDirector | None = None
         self._auth_paused = False
+        self._deferred: dict[Signal, tuple[float, DropReason]] = {}
         self._started = time.time_ns()
         self._batches: dict[tuple[Signal, Outcome], tuple[int, float]] = {}
         self._dropped: dict[tuple[Signal, DropReason], int] = {}
@@ -464,6 +493,8 @@ class OtlpHttpExporter:
         if config != self._config:
             self._auth_paused = False
             self._opener = None
+        if config.otlp_endpoint != self._config.otlp_endpoint:
+            self._deferred.clear()
         self._config = config
         self._resource_attrs = resource_attrs
 
@@ -550,6 +581,12 @@ class OtlpHttpExporter:
         if self._auth_paused:
             self._drop(signal, "http_4xx", count)
             return False
+        if deferred := self._deferred.get(signal):
+            not_before, reason = deferred
+            if time.monotonic() < not_before:
+                self._drop(signal, reason, count)
+                return False
+            del self._deferred[signal]
         deadline = None if deadline_seconds is None else time.monotonic() + deadline_seconds
         acknowledged = 0
         try:
@@ -610,9 +647,15 @@ class OtlpHttpExporter:
             outcome: Outcome = "success" if result.ok else "failure"
             key = (signal, outcome)
             previous = self._batches.get(key, (0, 0.0))[0]
-            self._batches[key] = (previous + 1, time.monotonic() - started)
+            finished = time.monotonic()
+            self._batches[key] = (previous + 1, finished - started)
             if result.status in (401, 403):
                 self._auth_paused = True
+            if result.retry_after > 0 and result.reason is not None:
+                # Remember backpressure even on the last attempt, without extending the wait.
+                self._deferred[signal] = (finished + result.retry_after, result.reason)
+                if result.retry_after > _RETRY_DELAY:
+                    return result
             if not result.retryable or attempt_index == retries:
                 return result
             if deadline is not None and deadline - time.monotonic() <= _RETRY_DELAY:
@@ -666,7 +709,7 @@ class OtlpHttpExporter:
                     return _Attempt(reason="timeout")
             with self._opener.open(req, timeout=timeout) as response:
                 if not 200 <= response.status < 300:
-                    return _http_failure(response.status)
+                    return _http_failure(response.status, response.headers)
                 if probe:
                     return _Attempt(ok=True)
                 # Inspect only the bounded protobuf ACK, not the diagnostic text.
@@ -689,7 +732,7 @@ class OtlpHttpExporter:
         except HTTPError as error:
             with suppress(OSError):
                 error.close()
-            return _http_failure(error.code)
+            return _http_failure(error.code, error.headers)
         except URLError as error:
             if isinstance(error.reason, TimeoutError):
                 return _Attempt(reason="timeout", retryable=True)

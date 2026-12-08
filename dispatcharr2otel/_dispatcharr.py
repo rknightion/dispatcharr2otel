@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, ClassVar, Literal, Protocol
@@ -35,13 +36,32 @@ class Models:
 
 def load_models() -> Models:
     """Resolve pinned Dispatcharr ORM models once Django is ready."""
-    from apps.accounts.models import User  # ty: ignore[unresolved-import]
-    from apps.channels.models import Channel, ChannelGroup, ChannelStream, Stream  # ty: ignore[unresolved-import]
-    from apps.epg.models import EPGSource  # ty: ignore[unresolved-import]
-    from apps.m3u.models import M3UAccount, M3UAccountProfile  # ty: ignore[unresolved-import]
-    from apps.plugins.models import PluginConfig, PluginRepo  # ty: ignore[unresolved-import]
-    from apps.vod.models import Episode, M3UMovieRelation, M3USeriesRelation, Movie  # ty: ignore[unresolved-import]
-    from core.models import StreamProfile, SystemEvent  # ty: ignore[unresolved-import]
+    from apps.accounts.models import User  # ty: ignore[import-not-found]  # Dispatcharr only.
+    from apps.channels.models import (  # ty: ignore[import-not-found]  # Dispatcharr only.
+        Channel,
+        ChannelGroup,
+        ChannelStream,
+        Stream,
+    )
+    from apps.epg.models import EPGSource  # ty: ignore[import-not-found]  # Dispatcharr only.
+    from apps.m3u.models import (  # ty: ignore[import-not-found]  # Dispatcharr only.
+        M3UAccount,
+        M3UAccountProfile,
+    )
+    from apps.plugins.models import (  # ty: ignore[import-not-found]  # Dispatcharr only.
+        PluginConfig,
+        PluginRepo,
+    )
+    from apps.vod.models import (  # ty: ignore[import-not-found]  # Dispatcharr only.
+        Episode,
+        M3UMovieRelation,
+        M3USeriesRelation,
+        Movie,
+    )
+    from core.models import (  # ty: ignore[import-not-found]  # Dispatcharr only.
+        StreamProfile,
+        SystemEvent,
+    )
 
     return Models(
         M3UAccount=M3UAccount,
@@ -65,7 +85,9 @@ def load_models() -> Models:
 
 def close_old_connections() -> None:
     """Release stale connections on the calling thread after ORM work."""
-    from django.db import close_old_connections as close  # ty: ignore[unresolved-import]
+    from django.db import (  # ty: ignore[import-not-found]  # Django ships with Dispatcharr.
+        close_old_connections as close,
+    )
 
     close()
 
@@ -75,7 +97,7 @@ class RedisClient(Protocol):
 
     def get(self, name: str, /) -> str | None: ...
     def hgetall(self, name: str, /) -> dict[str, str]: ...
-    def smembers(self, name: str, /) -> set[str]: ...
+    def smembers(self, name: str, /) -> builtins.set[str]: ...
     def llen(self, name: str, /) -> int: ...
     def set(self, name: str, value: str, /, *, ex: int | None = None) -> bool | None: ...
     def delete(self, *names: str) -> int: ...
@@ -87,7 +109,9 @@ class RedisClient(Protocol):
 
 def get_redis_client() -> RedisClient | None:
     """Get Dispatcharr's existing, decoded Redis client."""
-    from core.utils import RedisClient as RuntimeRedisClient  # ty: ignore[unresolved-import]
+    from core.utils import (  # ty: ignore[import-not-found]  # Dispatcharr only.
+        RedisClient as RuntimeRedisClient,
+    )
 
     return RuntimeRedisClient.get_client()
 
@@ -130,11 +154,15 @@ class ProxyMetadata:
 def load_channel_metadata() -> ProxyMetadata:
     """Pair the live proxy's field constants with its Redis key prefix."""
     try:
-        from apps.proxy.live_proxy.constants import ChannelMetadataField  # ty: ignore[unresolved-import]
+        from apps.proxy.live_proxy.constants import (  # ty: ignore[import-not-found]  # Runtime only.
+            ChannelMetadataField,
+        )
     except ImportError as exc:
         if exc.name not in {"apps.proxy.live_proxy", "apps.proxy.live_proxy.constants"}:
             raise
-        from apps.proxy.ts_proxy.constants import ChannelMetadataField as LegacyMetadataField  # ty: ignore[unresolved-import]
+        from apps.proxy.ts_proxy.constants import (  # ty: ignore[import-not-found]  # Runtime only.
+            ChannelMetadataField as LegacyMetadataField,
+        )
 
         return ProxyMetadata("ts_proxy", LegacyMetadataField)
     return ProxyMetadata("live", ChannelMetadataField)
@@ -142,7 +170,9 @@ def load_channel_metadata() -> ProxyMetadata:
 
 def build_timeshift_stats_data(redis_client: RedisClient | None) -> Mapping[str, Any]:
     """Read the catch-up session snapshot using Dispatcharr's existing helper."""
-    from apps.timeshift.stats import build_timeshift_stats_data as build  # ty: ignore[unresolved-import]
+    from apps.timeshift.stats import (  # ty: ignore[import-not-found]  # Dispatcharr only.
+        build_timeshift_stats_data as build,
+    )
 
     return build(redis_client)
 
@@ -150,7 +180,7 @@ def build_timeshift_stats_data(redis_client: RedisClient | None) -> Mapping[str,
 def dispatcharr_version() -> str:
     """Return the runtime version, or 'unknown' in a standalone process."""
     try:
-        from version import __version__  # ty: ignore[unresolved-import]
+        from version import __version__  # ty: ignore[import-not-found]  # Dispatcharr only.
     except ModuleNotFoundError as exc:
         if exc.name != "version":
             raise
@@ -161,7 +191,9 @@ def dispatcharr_version() -> str:
 def require_outbound_network() -> None:
     """Apply Dispatcharr's own guard for the transport's private no-redirect opener."""
     try:
-        from apps.plugins.context import require_plugin_capability  # ty: ignore[unresolved-import]
+        from apps.plugins.context import (  # ty: ignore[import-not-found]  # Dispatcharr only.
+            require_plugin_capability,
+        )
     except ModuleNotFoundError as exc:
         if exc.name != "apps":
             raise
