@@ -1,0 +1,55 @@
+# --- Secrets / local env ---
+*.crt
+*.key
+*.pem
+.env
+.env.*
+!.env.example
+secrets/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+dist/
+build/
+.tools/
+
+# uv caches are local; uv.lock is committed
+.uv/
+
+# --- Superpowers scratch (never committed) ---
+docs/superpowers/
+
+# --- OS / editor ---
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# --- Zensical build output and hub-injected assets ---
+/site
+/zensical.toml
+docs/overrides/
+docs/stylesheets/brand.css
+docs/assets/project-icon.svg
+docs/assets/project-icon-solid.svg
+docs/assets/social-card.png
+docs/assets/social-card.svg
+docs/fonts/
+
+# --- Local agent state ---
+# .claude/skills/ holds tracked links to the contributor skills in .agents/skills/.
+.claude/*
+!.claude/skills/
+codex/
+.pi/

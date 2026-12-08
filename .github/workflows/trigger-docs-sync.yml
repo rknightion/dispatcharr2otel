@@ -1,0 +1,42 @@
+name: Trigger Documentation Sync
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'docs/**'
+      - 'docs.toml'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: docs-sync-${{ github.repository }}
+  cancel-in-progress: true
+
+jobs:
+  trigger-sync:
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    steps:
+      - name: Mint a scoped docs-sync token
+        id: bao
+        uses: rknightion/.github/.github/actions/broker-token@f103ce475506e7b7d9e1be3666fe09477bf5e381 # v1.45.2
+        with:
+          permission-set: docs-sync
+          role: docs-sync-dispatcharr2otel
+          tailscale-client-id: ${{ secrets.TS_WIF_CLIENT_ID }}
+          tailscale-audience: ${{ secrets.TS_WIF_AUDIENCE }}
+
+      - name: Trigger documentation sync in parent repo
+        uses: peter-evans/repository-dispatch@28959ce8df70de7be546dd1250a005dd32156697 # v4
+        with:
+          token: ${{ steps.bao.outputs.token }}
+          repository: m7kni/m7kni-net-site
+          event-type: docs-update
+          client-payload: '{"repository": "dispatcharr2otel"}'

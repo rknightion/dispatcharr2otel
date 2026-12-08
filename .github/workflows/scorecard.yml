@@ -1,0 +1,15 @@
+name: Scorecard
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 9 * * 5'
+
+permissions: {}
+
+jobs:
+  scorecard:
+    permissions:
+      security-events: write
+      id-token: write
+    uses: rknightion/.github/.github/workflows/scorecard.yml@f103ce475506e7b7d9e1be3666fe09477bf5e381 # v1.45.2

@@ -1,0 +1,109 @@
+{
+  "manifest_version": 2,
+  "name": "Dispatcharr2OTel",
+  "version": "0.1.0",
+  "description": "OpenTelemetry plugin for Dispatcharr: exports OTLP metrics, logs, traces, and on-demand diagnostic profiles.",
+  "author": "rknightion",
+  "license": "MIT",
+  "help_url": "https://github.com/rknightion/dispatcharr2otel",
+  "repo_url": "https://github.com/rknightion/dispatcharr2otel",
+  "min_dispatcharr_version": "v0.34.0",
+  "capabilities": [
+    "persistent_service",
+    "outbound_network",
+    "proxy_internals",
+    "user_data"
+  ],
+  "fields": [
+    {
+      "id": "sec_otlp",
+      "label": "OTLP Endpoint",
+      "type": "section",
+      "collapsed": false
+    },
+    {
+      "id": "otlp_endpoint",
+      "label": "OTLP/HTTP base endpoint",
+      "type": "string",
+      "default": "",
+      "placeholder": "http://127.0.0.1:4318",
+      "help_text": "Base URL for OTLP/HTTP JSON export (/v1/metrics, /v1/logs, /v1/traces).",
+      "section": "sec_otlp"
+    },
+    {
+      "id": "otlp_headers",
+      "label": "OTLP headers",
+      "type": "string",
+      "input_type": "password",
+      "default": "",
+      "help_text": "Optional comma-separated key=value headers (for example Authorization=Basic ...).",
+      "section": "sec_otlp"
+    },
+    {
+      "id": "service_name",
+      "label": "OTel service.name",
+      "type": "string",
+      "default": "dispatcharr",
+      "section": "sec_otlp"
+    },
+    {
+      "id": "sec_signals",
+      "label": "Signals",
+      "type": "section",
+      "collapsed": false
+    },
+    {
+      "id": "enable_metrics",
+      "label": "Export OTLP metrics",
+      "type": "boolean",
+      "default": true,
+      "section": "sec_signals"
+    },
+    {
+      "id": "metrics_interval_seconds",
+      "label": "Metrics export interval (seconds)",
+      "type": "number",
+      "default": 15,
+      "section": "sec_signals"
+    },
+    {
+      "id": "enable_logs",
+      "label": "Export OTLP logs",
+      "type": "boolean",
+      "default": true,
+      "section": "sec_signals"
+    },
+    {
+      "id": "enable_traces",
+      "label": "Export OTLP traces",
+      "type": "boolean",
+      "default": true,
+      "section": "sec_signals"
+    },
+    {
+      "id": "enable_on_demand_profiles",
+      "label": "Enable on-demand diagnostic profile action (experimental)",
+      "type": "boolean",
+      "default": false,
+      "section": "sec_signals"
+    }
+  ],
+  "actions": [
+    {
+      "id": "test_connection",
+      "label": "Test OTLP Connection",
+      "description": "Verify connectivity to the configured OTLP/HTTP endpoint.",
+      "button_label": "Test Connection",
+      "button_variant": "outline",
+      "button_color": "blue"
+    },
+    {
+      "id": "capture_profile",
+      "label": "Capture Diagnostic Profile",
+      "description": "Capture a short on-demand Python diagnostic profile when enabled.",
+      "button_label": "Capture Profile",
+      "button_variant": "outline",
+      "button_color": "orange"
+    }
+  ]
+}

@@ -1,0 +1,71 @@
+[project]
+name = "dispatcharr2otel"
+version = "0.1.0"
+description = "OpenTelemetry plugin for Dispatcharr: exports OTLP metrics, logs, traces, and on-demand diagnostic profiles."
+readme = "README.md"
+requires-python = ">=3.13"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Rob Knight" }]
+keywords = ["dispatcharr", "opentelemetry", "otlp", "observability", "iptv", "plugin"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: System Administrators",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: System :: Monitoring",
+]
+# The shipped plugin must remain pure Python with zero third-party install-time
+# dependencies because Dispatcharr does not install external plugin packages yet.
+dependencies = []
+
+[dependency-groups]
+dev = [
+  "pytest>=8.2",
+  "pytest-cov>=7.1",
+  "ruff==0.17.6",
+  "ty==1.3.0",
+]
+
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+exclude = ["**/CLAUDE.md", "**/AGENTS.md"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["dispatcharr2otel"]
+
+[tool.ruff]
+extend = ".github/python/ruff.toml"
+target-version = "py313"
+extend-exclude = [".github/privacy/sweep", ".claude/**"]
+
+[tool.ruff.lint]
+extend-select = ["E", "F", "I", "UP", "B", "RUF"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"requests.Session".msg = "Dispatcharr/Plugins CodeQL flags requests.Session in manifest v2 plugins; use top-level requests.post or urllib.request."
+"requests.session".msg = "Dispatcharr/Plugins CodeQL flags requests.session in manifest v2 plugins; use top-level requests.post or urllib.request."
+
+[tool.ty.analysis]
+respect-type-ignore-comments = false
+
+[tool.ty.environment]
+python-version = "3.13"
+
+[tool.ty.src]
+exclude = [".github/privacy/sweep", ".claude/**"]
+
+[[tool.ty.overrides]]
+include = ["tests/**"]
+
+[tool.ty.overrides.rules]
+invalid-argument-type = "ignore"
+missing-attribute = "ignore"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

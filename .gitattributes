@@ -1,0 +1,4 @@
+* text=auto eol=lf
+
+/.release-please-manifest.json linguist-generated=true
+/uv.lock linguist-generated=true
