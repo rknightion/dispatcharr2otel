@@ -1,0 +1,486 @@
+"""Snapshot live, VOD and catch-up streams without session-labelled series by default."""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+from .. import _dispatcharr
+from .. import _semconv as sem
+from .._dispatcharr import Models, RedisClient
+from ..config import RuntimeConfig
+from ..identity import ClientIdentityResolver
+from ..otlp import Attributes, StopEvent
+from . import MetricBuffer, elapsed, integer, mapping, number, read_hash, rows, scan_keys, text
+
+_LIVE = sem.VALUE_DISPATCHARR_STREAM_TYPE_LIVE
+_VOD = sem.VALUE_DISPATCHARR_STREAM_TYPE_VOD
+_TIMESHIFT = sem.VALUE_DISPATCHARR_STREAM_TYPE_TIMESHIFT
+_VOD_PREFIX = "vod_persistent_connection:"
+
+
+def _uuid(raw: object) -> UUID | None:
+    if isinstance(raw, str) and len(raw) == 36:
+        try:
+            return UUID(raw)
+        except ValueError:
+            return None
+    return None
+
+
+def _scaled(raw: object, factor: float = 1.0) -> float | None:
+    value = number(raw)
+    return value * factor if value is not None and value >= 0 else None
+
+
+def _average(sent: int | None, duration: float | None) -> float | None:
+    return sent * 8 / duration if sent is not None and duration else None
+
+
+@dataclass(frozen=True)
+class _Client:
+    client_id: str
+    ip: str
+    agent: str
+    user_id: int | None
+    duration: float | None
+    sent: int | None
+    avg: float | None
+    current: float | None
+    username: str = ""
+
+
+class ProxyCollector:
+    """Collect one proxy source into a private per-tick buffer."""
+
+    def __init__(
+        self,
+        out: MetricBuffer,
+        models: Models,
+        redis: RedisClient,
+        config: RuntimeConfig,
+        resolver: ClientIdentityResolver,
+        stop: StopEvent,
+    ) -> None:
+        self.out = out
+        self.models = models
+        self.redis = redis
+        self.config = config
+        self.resolver = resolver
+        self.stop = stop
+        self._users: dict[int, str] = {}
+        self._profiles: dict[int, str] = {}
+
+    def _profile(self, profile_id: int | None) -> str:
+        if not profile_id:
+            return ""
+        if profile_id not in self._profiles:
+            profile = self.models.M3UAccountProfile.objects.filter(id=profile_id).first()
+            self._profiles[profile_id] = text(profile.name) if profile else ""
+        return self._profiles[profile_id]
+
+    def _user(self, user_id: int | None) -> str:
+        if not user_id:
+            return ""
+        if user_id not in self._users:
+            user = self.models.User.objects.filter(id=user_id).first()
+            self._users[user_id] = text(user.username) if user else ""
+        return self._users[user_id]
+
+    def _active(self, kind: str, count: int) -> None:
+        self.out.add(
+            sem.METRIC_DISPATCHARR_STREAM_ACTIVE,
+            "{stream}",
+            count,
+            ((sem.ATTR_DISPATCHARR_STREAM_TYPE, kind),),
+        )
+
+    def _client(self, kind: str, channel: float | None, client: _Client) -> None:
+        if not self.config.include_client_stats or self.stop.is_set():
+            return
+        base, numeric = self.resolver.attributes(
+            self.config,
+            self.stop,
+            stream_type=kind,
+            channel_number=channel,
+            ip=client.ip,
+            user_agent=client.agent,
+            client_id=client.client_id,
+        )
+        if self.stop.is_set():
+            return
+        info = base
+        if self.config.client_identity_mode != "channel_aggregate":
+            username = client.username or self._user(client.user_id)
+            if username and username.casefold() != "unknown":
+                info += ((sem.ATTR_USER_NAME, username),)
+        self.out.add(sem.METRIC_DISPATCHARR_CLIENT_INFO, "1", 1, info)
+        self.out.add(sem.METRIC_DISPATCHARR_CLIENT_ACTIVE, "{client}", 1, base, combine="sum")
+        self.out.add(
+            sem.METRIC_DISPATCHARR_CLIENT_CONNECTION_DURATION, "s", client.duration, numeric
+        )
+        self.out.add(
+            sem.METRIC_DISPATCHARR_CLIENT_TRANSFER, "By", client.sent, numeric, combine="sum"
+        )
+        for rate_kind, rate in (
+            (sem.VALUE_DISPATCHARR_RATE_KIND_AVG, client.avg),
+            (sem.VALUE_DISPATCHARR_RATE_KIND_CURRENT, client.current),
+        ):
+            self.out.add(
+                sem.METRIC_DISPATCHARR_CLIENT_TRANSFER_RATE,
+                "bit/s",
+                rate,
+                (*numeric, (sem.ATTR_DISPATCHARR_RATE_KIND, rate_kind)),
+                combine="sum",
+            )
+
+    def _bitrate(self, attrs: Attributes, kind: str, value: float | None) -> None:
+        # Source/transcode bitrates describe a stream configuration; rates measured
+        # over multiple sessions with the same exported labels contribute to the total.
+        self.out.add(
+            sem.METRIC_DISPATCHARR_STREAM_BITRATE,
+            "bit/s",
+            value,
+            (*attrs, (sem.ATTR_DISPATCHARR_STREAM_BITRATE_KIND, kind)),
+            combine="sum"
+            if kind
+            in {
+                sem.VALUE_DISPATCHARR_STREAM_BITRATE_KIND_AVG,
+                sem.VALUE_DISPATCHARR_STREAM_BITRATE_KIND_CURRENT,
+            }
+            else "max",
+        )
+
+    def _stream(
+        self,
+        attrs: Attributes,
+        *,
+        clients: int,
+        duration: float | None,
+        sent: int | None,
+        avg: float | None,
+        current: float | None,
+    ) -> None:
+        self.out.add(
+            sem.METRIC_DISPATCHARR_STREAM_CLIENTS, "{client}", clients, attrs, combine="sum"
+        )
+        self.out.add(sem.METRIC_DISPATCHARR_STREAM_UPTIME, "s", duration, attrs)
+        self.out.add(sem.METRIC_DISPATCHARR_STREAM_TRANSFER, "By", sent, attrs, combine="sum")
+        self._bitrate(attrs, sem.VALUE_DISPATCHARR_STREAM_BITRATE_KIND_AVG, avg)
+        self._bitrate(attrs, sem.VALUE_DISPATCHARR_STREAM_BITRATE_KIND_CURRENT, current)
+
+    def _media(self, attrs: Attributes, video: object, audio: object, resolution: object) -> None:
+        for key, value in (
+            (sem.ATTR_DISPATCHARR_STREAM_CODEC_VIDEO, video),
+            (sem.ATTR_DISPATCHARR_STREAM_CODEC_AUDIO, audio),
+            (sem.ATTR_DISPATCHARR_STREAM_RESOLUTION, resolution),
+        ):
+            if label := text(value):
+                attrs += ((key, label),)
+        self.out.add(sem.METRIC_DISPATCHARR_STREAM_METADATA_INFO, "1", 1, attrs)
+
+    def live(self) -> None:
+        metadata = _dispatcharr.load_channel_metadata()
+        prefix = f"{metadata.prefix}:channel:"
+        active_ids = {
+            channel_id
+            for key in scan_keys(self.redis, "channel_stream:*", self.stop)
+            if (channel_id := integer(key.removeprefix("channel_stream:"))) is not None
+        }
+        candidates: dict[int, Any] = dict(self.models.Channel.objects.in_bulk(active_ids))
+        uuids = {
+            channel_uuid
+            for suffix in (":metadata", ":clients")
+            for key in scan_keys(self.redis, f"{prefix}*{suffix}", self.stop)
+            if (channel_uuid := _uuid(key.removeprefix(prefix).removesuffix(suffix))) is not None
+        }
+        candidates.update(
+            (c.id, c)
+            for c in self.models.Channel.objects.in_bulk(uuids, field_name="uuid").values()
+        )
+        total = 0
+        for channel_id, channel in sorted(candidates.items()):
+            if self.stop.is_set():
+                return
+            stream_id = (
+                integer(self.redis.get(f"channel_stream:{channel_id}"))
+                if channel_id in active_ids
+                else None
+            )
+            if self._live_channel(channel, f"{prefix}{channel.uuid}", metadata.fields, stream_id):
+                total += 1
+        self._active(_LIVE, total)
+
+    def _live_channel(
+        self,
+        channel: Any,
+        key: str,
+        fields: type[_dispatcharr.MetadataFields],
+        stream_id: int | None,
+    ) -> bool:
+        data = read_hash(self.redis, f"{key}:metadata")
+        stream_id = integer(data.get(fields.STREAM_ID)) or stream_id
+        channel_number = number(channel.channel_number)
+        clients_key = f"{key}:clients"
+        try:
+            client_ids = self.redis.smembers(clients_key)
+        except Exception as exc:
+            if not (isinstance(exc, UnicodeError) or str(exc).startswith("WRONGTYPE ")):
+                raise
+            client_ids = set()
+        rates: list[float] = []
+        client_count = 0
+        for client_id in sorted(cid for cid in client_ids if isinstance(cid, str) and cid):
+            if self.stop.is_set():
+                return False
+            client_data = read_hash(self.redis, f"{clients_key}:{client_id}")
+            if not client_data:
+                continue
+            client_count += 1
+            # The v0.34.1 writer divides bytes/s by 1024 despite the KBps key name.
+            current = _scaled(client_data.get(fields.CURRENT_RATE_KBPS), 8192.0)
+            if current is not None:
+                rates.append(current)
+            self._client(
+                _LIVE,
+                channel_number,
+                _Client(
+                    text(client_id),
+                    text(client_data.get(fields.IP_ADDRESS)),
+                    text(client_data.get(fields.USER_AGENT)),
+                    integer(client_data.get("user_id")),
+                    elapsed(self.out.now, client_data.get(fields.CONNECTED_AT)),
+                    integer(client_data.get(fields.BYTES_SENT)),
+                    _scaled(client_data.get(fields.AVG_RATE_KBPS), 8192.0),
+                    current,
+                ),
+            )
+        if not stream_id and (
+            not data or text(data.get(fields.STATE)) in {"stopped", "stopping", "error"}
+        ):
+            return False
+        profile_id = integer(data.get(fields.M3U_PROFILE))
+        if not profile_id and stream_id:
+            profile_id = integer(self.redis.get(f"stream_profile:{stream_id}"))
+        attrs = _stream_labels(_LIVE, channel_number, text(channel.name), self._profile(profile_id))
+        duration = elapsed(self.out.now, data.get(fields.INIT_TIME))
+        sent = integer(data.get(fields.TOTAL_BYTES))
+        self._stream(
+            attrs,
+            clients=client_count,
+            duration=duration,
+            sent=sent,
+            avg=_average(sent, duration),
+            current=sum(rates, 0.0),
+        )
+        self.out.add(
+            sem.METRIC_DISPATCHARR_STREAM_AVAILABLE, "{stream}", channel.streams.count(), attrs
+        )
+        if stream_id:
+            index = (
+                self.models.ChannelStream.objects.filter(channel_id=channel.id, stream_id=stream_id)
+                .values_list("order", flat=True)
+                .first()
+            )
+            self.out.add(sem.METRIC_DISPATCHARR_STREAM_FAILOVER_INDEX, "1", index, attrs)
+        # SOURCE_FPS is present on the pinned runtime but not the fixed field protocol.
+        fps = _scaled(data.get("source_fps"))
+        self.out.add(
+            sem.METRIC_DISPATCHARR_STREAM_FPS,
+            "{frame}/s",
+            fps if fps is not None else _scaled(data.get(fields.ACTUAL_FPS)),
+            attrs,
+        )
+        speed = text(data.get(fields.FFMPEG_SPEED)).removesuffix("x")
+        self.out.add(sem.METRIC_DISPATCHARR_STREAM_BUFFERING_SPEED, "1", _scaled(speed), attrs)
+        self._bitrate(
+            attrs,
+            sem.VALUE_DISPATCHARR_STREAM_BITRATE_KIND_VIDEO,
+            _scaled(data.get(fields.VIDEO_BITRATE), 1000.0),
+        )
+        self._bitrate(
+            attrs,
+            sem.VALUE_DISPATCHARR_STREAM_BITRATE_KIND_TRANSCODE,
+            _scaled(data.get(fields.FFMPEG_OUTPUT_BITRATE), 1000.0),
+        )
+        self._media(
+            attrs,
+            data.get(fields.VIDEO_CODEC),
+            data.get(fields.AUDIO_CODEC),
+            data.get(fields.RESOLUTION),
+        )
+        return True
+
+    def vod(self) -> None:
+        total = 0
+        catalog: dict[tuple[str, UUID], Mapping[str, Any]] = {}
+        for key in sorted(scan_keys(self.redis, f"{_VOD_PREFIX}*", self.stop)):
+            if self.stop.is_set():
+                return
+            data = read_hash(self.redis, key)
+            clients = integer(data.get("active_streams"))
+            if not clients:
+                continue  # Idle/resumable session reservations do not count.
+            total += 1
+            duration = elapsed(self.out.now, data.get("created_at"))
+            sent = integer(data.get("bytes_sent"))
+            avg = _average(sent, duration)
+            attrs = _stream_labels(
+                _VOD,
+                None,
+                text(data.get("content_name")),
+                self._profile(integer(data.get("m3u_profile_id"))),
+            )
+            self._stream(
+                attrs, clients=clients, duration=duration, sent=sent, avg=avg, current=None
+            )
+            kind = text(data.get("content_obj_type"))
+            content_id = _uuid(data.get("content_uuid"))
+            media: Mapping[str, Any] = {}
+            if content_id is not None and kind in ("movie", "episode"):
+                cache_key = kind, content_id
+                if cache_key not in catalog:
+                    model = self.models.Movie if kind == "movie" else self.models.Episode
+                    content = model.objects.filter(uuid=content_id).first()
+                    catalog[cache_key] = mapping(content.custom_properties) if content else {}
+                media = catalog[cache_key]
+            video = mapping(media.get("video"))
+            width, height = integer(video.get("width")), integer(video.get("height"))
+            self._media(
+                attrs,
+                video.get("codec_name"),
+                mapping(media.get("audio")).get("codec_name"),
+                f"{width}x{height}" if width and height else "",
+            )
+            # VOD has no channel number. The previously used Redis key embeds a
+            # session timestamp, not a channel dimension.
+            self._client(
+                _VOD,
+                None,
+                _Client(
+                    text(key.removeprefix(_VOD_PREFIX)),
+                    text(data.get("client_ip")),
+                    text(data.get("client_user_agent")),
+                    integer(data.get("user_id")),
+                    duration,
+                    sent,
+                    avg,
+                    avg,
+                ),
+            )
+        self._active(_VOD, total)
+
+    def timeshift(self) -> None:
+        stats = _dispatcharr.build_timeshift_stats_data(self.redis)
+        sessions = sorted(
+            rows(stats.get("timeshift_sessions")), key=lambda row: text(row.get("session_id"))
+        )
+        ids = {
+            channel_id
+            for row in sessions
+            if (channel_id := integer(row.get("channel_id"))) is not None
+        }
+        channels = self.models.Channel.objects.in_bulk(ids)
+        total = 0
+        for session in sessions:
+            if self.stop.is_set():
+                return
+            clients = sorted(
+                rows(session.get("connections")), key=lambda row: text(row.get("client_id"))
+            )
+            if not clients:
+                continue
+            total += 1
+            channel = channels.get(integer(session.get("channel_id")))
+            channel_number = number(channel.channel_number) if channel else None
+            name = text(channel.name if channel else session.get("channel_name"))
+            attrs = _stream_labels(
+                _TIMESHIFT,
+                channel_number,
+                name,
+                self._profile(integer(clients[0].get("m3u_profile_id"))),
+            )
+            durations, transfers, rates = [], [], []
+            for client in clients:
+                if self.stop.is_set():
+                    return
+                duration = elapsed(self.out.now, client.get("connected_at"))
+                if duration is None:
+                    duration = _scaled(client.get("duration"))
+                sent = integer(client.get("bytes_streamed"))
+                rate = _scaled(client.get("avg_bitrate_kbps"), 1000.0)
+                if duration is not None:
+                    durations.append(duration)
+                if sent is not None:
+                    transfers.append(sent)
+                if rate is not None:
+                    rates.append(rate)
+                self._client(
+                    _TIMESHIFT,
+                    channel_number,
+                    _Client(
+                        text(client.get("client_id")),
+                        text(client.get("ip_address")),
+                        text(client.get("user_agent")),
+                        integer(client.get("user_id")),
+                        duration,
+                        sent,
+                        rate,
+                        rate,
+                        text(client.get("username")),
+                    ),
+                )
+            # v0.34.1 copies the shared upstream totals into each connection row.
+            self._stream(
+                attrs,
+                clients=len(clients),
+                duration=max(durations, default=None),
+                sent=max(transfers, default=None),
+                avg=max(rates, default=None),
+                current=None,
+            )
+            self._media(
+                attrs,
+                session.get("video_codec"),
+                session.get("audio_codec"),
+                session.get("resolution"),
+            )
+            self.out.add(
+                sem.METRIC_DISPATCHARR_STREAM_FPS,
+                "{frame}/s",
+                _scaled(session.get("source_fps")),
+                attrs,
+            )
+        self._active(_TIMESHIFT, total)
+
+
+def _stream_labels(kind: str, channel_number: float | None, name: str, profile: str) -> Attributes:
+    attrs: Attributes = ((sem.ATTR_DISPATCHARR_STREAM_TYPE, kind),)
+    if channel_number is not None:
+        attrs += ((sem.ATTR_DISPATCHARR_CHANNEL_NUMBER, channel_number),)
+    if name:
+        attrs += ((sem.ATTR_DISPATCHARR_CHANNEL_NAME, name),)
+    if profile:
+        attrs += ((sem.ATTR_DISPATCHARR_M3U_PROFILE_NAME, profile),)
+    return attrs
+
+
+def active_streams_by_user(redis: RedisClient, stop: StopEvent) -> Mapping[int, int]:
+    """Count active live, catch-up and VOD client connections by account."""
+    counts: Counter[int] = Counter()
+    prefix = _dispatcharr.load_channel_metadata().prefix
+    for pattern in (
+        f"{prefix}:channel:*:clients:*",
+        "timeshift:channel:*:clients:*",
+        f"{_VOD_PREFIX}*",
+    ):
+        for key in scan_keys(redis, pattern, stop):
+            data = read_hash(redis, key)
+            if key.startswith(_VOD_PREFIX) and not integer(data.get("active_streams")):
+                continue
+            if user_id := integer(data.get("user_id")):
+                counts[user_id] += 1
+    return counts
