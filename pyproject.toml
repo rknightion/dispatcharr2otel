@@ -44,9 +44,18 @@ target-version = "py313"
 extend-exclude = [".github/privacy/sweep", ".claude/**"]
 
 [tool.ruff.lint]
-extend-select = ["E", "F", "I", "UP", "B", "RUF"]
+extend-select = ["E", "F", "I", "UP", "B", "RUF", "TID251"]
+
+[tool.ruff.lint.per-file-ignores]
+"tools/**" = ["TID251"]
+"tests/**" = ["TID251"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
+"ctypes".msg = "Do not bypass the Dispatcharr sandbox through native calls."
+"io.open".msg = "Use built-in open() so Dispatcharr can apply filesystem checks."
+"socket.create_connection".msg = "Use the guarded OTLP transport instead of opening TCP sockets directly."
+"subprocess".msg = "Manifest v2 plugins must not launch subprocesses."
+"threading.Thread".msg = "Start persistent work only through Dispatcharr's leader service runner."
 "requests.Session".msg = "Dispatcharr/Plugins CodeQL flags requests.Session in manifest v2 plugins; use top-level requests.post or urllib.request."
 "requests.session".msg = "Dispatcharr/Plugins CodeQL flags requests.session in manifest v2 plugins; use top-level requests.post or urllib.request."
 

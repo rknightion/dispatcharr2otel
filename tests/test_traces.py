@@ -404,7 +404,14 @@ def test_django_celery_and_bridge_keep_w3c_context_but_never_emit_private_payloa
         publish.trace_id == process.trace_id == wsgi.trace_id
         and process.parent_span_id == publish.span_id
     )
-    assert dict(process.attributes)["dispatcharr.celery.task.name"] == task_name
+    for span, operation in ((publish, "send"), (process, "process")):
+        assert dict(span.attributes) == {
+            "messaging.system.name": "celery",
+            "messaging.operation.type": operation,
+            "messaging.destination.name": "plugins",
+            "dispatcharr.celery.task.name": task_name,
+            **({"error.type": "ValueError"} if operation == "process" else {}),
+        }
     assert dict(process.attributes)["error.type"] == "ValueError"
     assert dict(wsgi.attributes)["error.type"] == "RuntimeError"
     assert process.status_code == wsgi.status_code == 2

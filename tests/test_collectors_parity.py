@@ -655,16 +655,16 @@ def test_collector_failures_cleanup_and_keep_siblings(runtime, monkeypatch, capl
     assert _SOURCE not in caplog.text
 
 
-def test_shim_and_stop_keep_their_surfaces(runtime):
+def test_metrics_disable_and_stop_avoid_collection(runtime):
     _, _, cleanup = runtime
     stop = Event()
     stop.set()
     assert _collect(stop=stop) == {}
+    assert _collect(RuntimeConfig(enable_metrics=False)) == {}
     assert not cleanup
-    assert metrics.collect_once({"enable_metrics": False}) == []
-    shim = {item["name"]: item for item in metrics.collect_once({"include_client_stats": False})}
-    assert shim["dispatcharr.channel.count"]["datapoints"][0]["value"] == 1
-    assert not any(name.startswith("dispatcharr.client.") for name in shim)
+    result = _collect(RuntimeConfig(include_client_stats=False))
+    assert _values(result, "channel.count") == [1]
+    assert not any(name.startswith("client.") for name in result)
 
 
 def test_legacy_proxy_prefix_uses_the_matching_redis_keys(runtime, monkeypatch):

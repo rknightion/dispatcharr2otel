@@ -5,22 +5,25 @@ from __future__ import annotations
 import gzip
 import ssl
 import time
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Buffer, Callable, Iterable, Iterator, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC
 from email.message import Message
 from email.utils import parsedate_to_datetime
-from http.client import HTTPException
+from functools import partial
+from http.client import HTTPS_PORT, HTTPConnection, HTTPException, HTTPResponse
+from io import BufferedReader, RawIOBase
+from socket import SocketIO, socket
 from struct import error as StructError
 from struct import pack
 from typing import Final, Literal, Protocol
 from urllib import request
 from urllib.error import HTTPError, URLError
 
-from . import __version__
 from . import _semconv as sem
 from ._dispatcharr import require_outbound_network
+from ._metadata import VERSION
 from .config import RuntimeConfig, _endpoint_error
 
 DEFAULT_METRICS_PATH = "/v1/metrics"
@@ -37,7 +40,7 @@ AttrValue = str | int | float | bool
 Attributes = tuple[tuple[str, AttrValue], ...]
 Signal = Literal["metrics", "logs", "traces"]
 Outcome = Literal["success", "failure"]
-DropReason = Literal["http_4xx", "http_5xx", "network", "timeout"]
+DropReason = Literal["http_4xx", "http_5xx", "network", "timeout", "redis_overflow"]
 
 
 class StopEvent(Protocol):
@@ -234,7 +237,7 @@ class _Envelope:
     def __init__(self, resource_attrs: Attributes, schema_url: str) -> None:
         self.resource = _message(1, _attributes(1, resource_attrs))
         self.schema = _text(3, schema_url)
-        self.scope = _message(1, _text(1, "dispatcharr2otel") + _text(2, __version__))
+        self.scope = _message(1, _text(1, "dispatcharr2otel") + _text(2, VERSION))
 
     def size(self, items_size: int) -> int:
         scope_size = _message_size(len(self.scope) + items_size + len(self.schema))
@@ -383,6 +386,104 @@ class _Attempt:
     retryable: bool = False
     rejected: int = 0
     retry_after: float = 0.0
+
+
+def _remaining_timeout(deadline: float, timeout: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError
+    return min(timeout, remaining)
+
+
+class _DeadlineReader(RawIOBase):
+    def __init__(self, raw: RawIOBase, sock: socket, remaining: Callable[[], float]) -> None:
+        self._raw = raw
+        self._sock = sock
+        self._remaining = remaining
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Buffer) -> int | None:
+        self._sock.settimeout(self._remaining())
+        return self._raw.readinto(buffer)
+
+    def close(self) -> None:
+        try:
+            self._raw.close()
+        finally:
+            super().close()
+
+    def fileno(self) -> int:
+        return self._raw.fileno()
+
+
+def _response_with_deadline(remaining: Callable[[], float]) -> type[HTTPResponse]:
+    class DeadlineResponse(HTTPResponse):
+        def __init__(self, sock: socket, debuglevel: int = 0, method: str | None = None) -> None:
+            super().__init__(sock, debuglevel, method=method)
+            # Install before HTTPResponse.begin() parses anything. CPython's raw SocketIO
+            # does one recv_into per readinto and keeps the socket alive after urllib
+            # closes the connection. Keep that reference and the normal HTTP parser.
+            fp = self.fp
+            if not isinstance(fp, BufferedReader) or not isinstance(fp.raw, SocketIO):
+                self.close()
+                raise HTTPException("Unexpected OTLP response stream.")
+            self.fp = BufferedReader(_DeadlineReader(fp.detach(), sock, remaining))
+
+    return DeadlineResponse
+
+
+class _DeadlineConnection(HTTPConnection):
+    def __init__(
+        self, host: str, *, timeout: float, deadline: float, context: ssl.SSLContext | None = None
+    ) -> None:
+        if context is not None:
+            self.default_port = HTTPS_PORT
+        super().__init__(host, timeout=timeout)
+        self._tls = context
+        self._remaining: Callable[[], float] = partial(_remaining_timeout, deadline, timeout)
+        self.response_class = _response_with_deadline(self._remaining)
+
+    def connect(self) -> None:
+        # DNS and address fallback stay inside the stdlib TCP connector.
+        self.timeout = self._remaining()
+        super().connect()
+        if self._tls is not None and self.sock is not None:
+            # Only direct connections: the opener disables all proxies. Rebase the
+            # timeout before the TLS handshake, preserving verification and SNI.
+            self.sock.settimeout(self._remaining())
+            self.sock = self._tls.wrap_socket(self.sock, server_hostname=self.host)
+
+    def send(self, data) -> None:
+        # http.client sends the request headers and bytes body separately.
+        if self.sock is None and self.auto_open:
+            self.connect()
+        if self.sock is not None:
+            self.sock.settimeout(self._remaining())
+        super().send(data)
+
+
+class _ExportRequest(request.Request):
+    deadline: float | None = None
+
+
+class _OtlpHandler(request.HTTPHandler, request.HTTPSHandler):
+    # build_opener replaces both default handlers; normal exports still delegate to them.
+    def __init__(self, tls: ssl.SSLContext) -> None:
+        super().__init__(context=tls)
+        self._tls = tls
+
+    def http_open(self, req: request.Request):
+        if isinstance(req, _ExportRequest) and req.deadline is not None:
+            return self.do_open(partial(_DeadlineConnection, deadline=req.deadline), req)
+        return super().http_open(req)
+
+    def https_open(self, req: request.Request):
+        if isinstance(req, _ExportRequest) and req.deadline is not None:
+            connection = partial(_DeadlineConnection, deadline=req.deadline, context=self._tls)
+            return self.do_open(connection, req)
+        return super().https_open(req)
 
 
 class _NoRedirect(request.HTTPRedirectHandler):
@@ -545,8 +646,9 @@ class OtlpHttpExporter:
         *,
         deadline_seconds: float | None = None,
         max_retries: int = 1,
+        on_chunk_ack: Callable[[int], None] | None = None,
     ) -> bool:
-        """Export spans with a shared relative deadline; at most one retry per chunk."""
+        """Export spans with a shared deadline and cumulative ACKs, as for logs."""
         return self._export(
             "traces",
             DEFAULT_TRACES_PATH,
@@ -554,6 +656,7 @@ class OtlpHttpExporter:
             len(spans),
             256,
             stop_event,
+            on_chunk_ack=on_chunk_ack,
             deadline_seconds=deadline_seconds,
             max_retries=max_retries,
         )
@@ -622,6 +725,11 @@ class OtlpHttpExporter:
                 return True
         return False
 
+    def record_bridge_overflow(self, saturated_drains: int) -> None:
+        """Count saturated in-process Redis drains, not estimated dropped spans."""
+        if saturated_drains:
+            self._drop("traces", "redis_overflow", saturated_drains)
+
     def _drop(self, signal: Signal, reason: DropReason, count: int) -> None:
         key = (signal, reason)
         self._dropped[key] = self._dropped.get(key, 0) + count
@@ -644,10 +752,12 @@ class OtlpHttpExporter:
             if deadline is not None and not started < deadline:
                 return _Attempt(reason="timeout")
             result = self._post(path, data, deadline=deadline, stop_event=stop_event)
+            finished = time.monotonic()
+            if result.ok and deadline is not None and finished >= deadline:
+                result = _Attempt(reason="timeout")
             outcome: Outcome = "success" if result.ok else "failure"
             key = (signal, outcome)
             previous = self._batches.get(key, (0, 0.0))[0]
-            finished = time.monotonic()
             self._batches[key] = (previous + 1, finished - started)
             if result.status in (401, 403):
                 self._auth_paused = True
@@ -684,7 +794,7 @@ class OtlpHttpExporter:
                 # urlopen's default redirect handler follows POST redirects as GETs. An
                 # isolated opener avoids leaking headers and falsely ACKing a redirect.
                 self._opener = request.build_opener(
-                    request.ProxyHandler({}), request.HTTPSHandler(context=tls), _NoRedirect()
+                    request.ProxyHandler({}), _OtlpHandler(tls), _NoRedirect()
                 )
         except (OSError, ValueError):
             return _Attempt(reason="network")
@@ -693,20 +803,19 @@ class OtlpHttpExporter:
             headers["Content-Type"] = "application/x-protobuf"
             if self._config.otlp_compression == "gzip":
                 headers["Content-Encoding"] = "gzip"
-            req = request.Request(
+            req = _ExportRequest(
                 signal_url(self._config.otlp_endpoint, path),
                 data=data,
                 headers=headers,
                 method="POST",
             )
+            req.deadline = deadline
             require_outbound_network()
             if stop_event is not None and stop_event.is_set():
                 return _Attempt()
             timeout = self._config.export_timeout_seconds
             if deadline is not None:
-                timeout = min(timeout, deadline - time.monotonic())
-                if timeout <= 0:
-                    return _Attempt(reason="timeout")
+                timeout = _remaining_timeout(deadline, timeout)
             with self._opener.open(req, timeout=timeout) as response:
                 if not 200 <= response.status < 300:
                     return _http_failure(response.status, response.headers)

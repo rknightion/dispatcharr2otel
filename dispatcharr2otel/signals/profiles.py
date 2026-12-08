@@ -1,4 +1,4 @@
-"""Experimental on-demand diagnostic profile scaffold (pending design)."""
+"""Sentinel for on-demand profiling, not exposed as a plugin action."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ from typing import Any
 
 
 def capture_on_demand(settings: dict[str, Any]) -> dict[str, Any]:
-    """Run an on-demand diagnostic profile capture."""
+    """Return the release status without collecting or exporting a profile."""
     del settings
     return {
-        "status": "partial",
-        "message": "On-demand diagnostic profiling is scaffolded and pending design.",
+        "status": "error",
+        "message": "On-demand profiling is deferred to v0.2.0.",
     }

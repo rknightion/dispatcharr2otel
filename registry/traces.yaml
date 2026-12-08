@@ -4,7 +4,7 @@ attribute_groups:
   - id: dispatcharr.span.celery
     visibility: internal
     attributes:
-      - ref: messaging.system
+      - ref: messaging.system.name
         requirement_level: required
         examples: [celery]
         note: Celery is the messaging system.
@@ -134,8 +134,8 @@ spans:
       - ref_group: dispatcharr.span.celery
       - ref: messaging.operation.type
         requirement_level: required
-        examples: [publish]
-        note: The operation is publish.
+        examples: [send]
+        note: The operation is send.
   - type: dispatcharr.celery.process
     kind: consumer
     name: {templates: [dispatcharr.celery.process]}

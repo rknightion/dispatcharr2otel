@@ -705,9 +705,3 @@ def without_log_urls(records: tuple[LogRecordData, ...]) -> tuple[LogRecordData,
         )
         for record in records
     )
-
-
-def poll_once(settings: dict[str, Any]) -> list[dict[str, Any]]:
-    """Keep the scaffold collector callable until the leader wiring lands."""
-    del settings
-    return []

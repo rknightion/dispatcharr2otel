@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import json
+import sys
 import zipfile
-from pathlib import Path
+from importlib import import_module
+from pathlib import Path, PurePosixPath
+from types import ModuleType
+
+import pytest
 
 from tools.build_zip import build_plugin_zip, validate_plugin_zip
 from tools.check_versions import read_versions
@@ -36,11 +41,54 @@ def test_build_and_validate_plugin_zip(tmp_path: Path) -> None:
 
     with zipfile.ZipFile(archive, "r") as zf:
         names = set(zf.namelist())
-        assert "dispatcharr2otel/plugin.json" in names
-        assert "dispatcharr2otel/plugin.py" in names
-        assert "dispatcharr2otel/__init__.py" in names
-        assert "dispatcharr2otel/otlp.py" in names
-        assert "dispatcharr2otel/signals/metrics.py" in names
-        assert "dispatcharr2otel/signals/logs.py" in names
-        assert "dispatcharr2otel/signals/traces.py" in names
-        assert "dispatcharr2otel/signals/profiles.py" in names
+        required = {
+            "__init__.py",
+            "_dispatcharr.py",
+            "_metadata.py",
+            "_semconv.py",
+            "collectors/__init__.py",
+            "collectors/integrations.py",
+            "collectors/inventory.py",
+            "collectors/proxy.py",
+            "config.py",
+            "identity.py",
+            "otlp.py",
+            "plugin.json",
+            "plugin.py",
+            "signals/__init__.py",
+            "signals/_inproc.py",
+            "signals/logs.py",
+            "signals/metrics.py",
+            "signals/profiles.py",
+            "signals/traces.py",
+            "state.py",
+        }
+        assert {f"dispatcharr2otel/{module}" for module in required} <= names
+        assert all(
+            {".tools", "registry", "templates"}.isdisjoint(PurePosixPath(name).parts)
+            for name in names
+        )
+
+
+def test_packaged_entrypoint_loads_without_package_init(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive, version = build_plugin_zip(output_dir=tmp_path)
+    with zipfile.ZipFile(archive) as zf:
+        zf.extractall(tmp_path)
+
+    # Dispatcharr v0.34.1 makes a namespace with __path__, then imports plugin.py.
+    name = "test_dispatcharr_plugin_namespace"
+    package = ModuleType(name)
+    package.__path__ = [str(tmp_path / "dispatcharr2otel")]
+    monkeypatch.setitem(sys.modules, name, package)
+    try:
+        entrypoint = import_module(f"{name}.plugin")
+        convention = import_module(f"{name}._semconv")
+        assert entrypoint.Plugin.version == version
+        assert convention.SCHEMA_URL.endswith(f"/{version}")
+        assert not hasattr(package, "__version__")
+    finally:
+        for module in tuple(sys.modules):
+            if module.startswith(f"{name}."):
+                sys.modules.pop(module)

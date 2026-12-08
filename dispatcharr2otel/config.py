@@ -12,8 +12,8 @@ from types import MappingProxyType
 from typing import Any, Literal
 from urllib.parse import unquote, urlsplit
 
-from . import __version__
 from . import _semconv as sem
+from ._metadata import VERSION
 
 ClientIdentityMode = Literal["device_and_app", "channel_aggregate", "full_client_id"]
 
@@ -94,7 +94,7 @@ class RuntimeConfig:
                 (sem.ATTR_DEPLOYMENT_ENVIRONMENT_NAME, self.deployment_environment),
                 (sem.ATTR_HOST_NAME, self.host_name),
                 (sem.ATTR_TELEMETRY_SDK_NAME, "dispatcharr2otel"),
-                (sem.ATTR_TELEMETRY_SDK_VERSION, __version__),
+                (sem.ATTR_TELEMETRY_SDK_VERSION, VERSION),
                 (sem.ATTR_TELEMETRY_SDK_LANGUAGE, "python"),
             )
             if value
