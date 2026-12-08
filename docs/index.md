@@ -1,15 +1,19 @@
 # dispatcharr2otel
 
-OpenTelemetry plugin for Dispatcharr (`manifest_version: 2`, Dispatcharr `v0.34.0` or newer).
+An OpenTelemetry plugin for Dispatcharr v0.34.0 or newer. The v0.1.0 plugin pushes metrics, logs and traces as OTLP/HTTP protobuf. It does not run a Prometheus endpoint or use OTLP/gRPC. On-demand profiling is deferred to v0.2.0.
 
-`dispatcharr2otel` exports OpenTelemetry signals over standard OTLP/HTTP without requiring third-party packages to be installed into the Dispatcharr container.
+## Set up the plugin
 
-## Status
+1. Import the plugin ZIP in Dispatcharr. Review its manifest v2 capabilities before enabling it: `persistent_service`, `outbound_network`, `proxy_internals` and `user_data`.
+2. Set `otlp_endpoint` to the receiver's base URL, such as `https://collector.example`. Do not add `/v1/metrics`, `/v1/logs` or `/v1/traces`; the plugin appends them. Do not put credentials, query strings or fragments in the URL.
+3. Use HTTPS if the receiver needs `otlp_headers`. Enter comma-separated `key=value` pairs, percent-encoding any commas in values. Use `otlp_ca_bundle` for a private trust chain. Keep the gzip default unless the receiver needs `otlp_compression` set to `none`.
+4. Use **Test OTLP Connection** in Dispatcharr. This sends an empty metrics request to check the endpoint and authentication, not to prove that all three signals are routed. Check the receiver for actual samples after enabling the plugin.
 
-The repository scaffolding, manifest v2 skeleton, packaging checks, and CI pipeline are in place. Detailed signal schemas, transport design, and configuration fields are being finalised in the design round before implementation begins.
+Keep the default `service_name` unless your deployment groups services differently. An unset `service_instance_id` uses the stable ID in plugin storage. Set `deployment_environment` appropriately; `service_namespace` and `host_name` are optional. See the [signal guide](signals.md) for privacy controls to review before sending telemetry outside the dev environment.
 
-## Next steps
+## Further reading
 
-- Read [Telemetry Signals](signals.md) for the planned Metrics, Logs, Traces, and Profiles scope.
-- Read [Architecture](architecture.md) for Dispatcharr plugin runtime and security constraints.
-- Read [Development](development.md) to run `just check` and build plugin ZIP archives locally.
+- [Telemetry signals and settings](signals.md)
+- [Generated telemetry reference and migration mapping](reference/telemetry.md)
+- [Runtime architecture and delivery limits](architecture.md)
+- [Development, Weaver checks and dev validation](development.md)

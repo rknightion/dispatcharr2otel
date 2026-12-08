@@ -1,6 +1,6 @@
 # dispatcharr2otel
 
-OpenTelemetry plugin for Dispatcharr (`manifest_version: 2`). Exports OTLP/HTTP telemetry for metrics, logs, traces, and on-demand diagnostic profiles without external runtime dependencies.
+OpenTelemetry plugin for Dispatcharr (`manifest_version: 2`). Exports OTLP/HTTP metrics, logs and traces without external runtime dependencies. On-demand profiling is deferred to v0.2.0.
 
 <!-- BEGIN vended: rknightion/.github -->
 ## Contributor rules (vended)
@@ -106,7 +106,7 @@ The repository's task surface is [justfile](justfile). Run `just --list` to disc
 ## Runtime and plugin constraints
 
 - **Python runtime exception**: Development and CI tooling follow the fleet standard on Python 3.15 (`.python-version`), while Dispatcharr's container runtime runs **Python 3.13**. Shipped plugin code under `dispatcharr2otel/` must stay compatible with Python 3.13 (`requires-python = ">=3.13"`, Ruff `target-version = "py313"`, ty `python-version = "3.13"`, and a Python 3.13 CI matrix leg).
-- **Zero third-party install dependencies**: Dispatcharr does not yet install `external_dependencies` for plugins. Keep `dispatcharr2otel/` pure Python using the standard library and packages already shipped in Dispatcharr, communicating over OTLP/HTTP JSON.
+- **Zero third-party install dependencies**: Dispatcharr does not yet install `external_dependencies` for plugins. Keep `dispatcharr2otel/` pure Python using the standard library and packages already shipped in Dispatcharr, communicating over OTLP/HTTP binary protobuf.
 - **Manifest v2 and `Dispatcharr/Plugins` CodeQL rules**:
   - Use `on_leader_acquired` + `context["start_service"]` for persistent work; never start threads, greenlets, or listeners in `__init__` or at import time.
   - Use built-in `open()` inside `dispatcharr2otel/` rather than `pathlib.Path.open()` / `write_text()` or `io.open()`, which `Dispatcharr/Plugins` CodeQL flags as sandbox bypasses (`filesystem-api`).
