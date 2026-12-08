@@ -737,7 +737,7 @@ class OtlpHttpExporter:
                         sock = getattr(raw, "_sock", None)
                         if sock is None:
                             return _Attempt(reason="network")
-                        sock.settimeout(min(timeout, remaining))
+                        sock.settimeout(timeout)
                     fragment = response.read1(_MAX_RESPONSE_BYTES + 1 - len(body))
                     if not fragment:
                         if response.length:  # read1() can return EOF before Content-Length.
