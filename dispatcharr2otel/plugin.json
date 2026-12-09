@@ -44,7 +44,16 @@
       "label": "OTLP compression",
       "type": "select",
       "default": "gzip",
-      "options": [{"value": "gzip", "label": "Gzip"}, {"value": "none", "label": "None"}],
+      "options": [
+        {
+          "value": "gzip",
+          "label": "Gzip"
+        },
+        {
+          "value": "none",
+          "label": "None"
+        }
+      ],
       "section": "sec_otlp"
     },
     {
@@ -59,11 +68,15 @@
       "id": "export_timeout_seconds",
       "label": "OTLP socket timeout (seconds)",
       "type": "number",
-      "default": 2.0,
+      "default": 2,
       "help_text": "Allowed range: 1 to 2.5 seconds.",
       "section": "sec_otlp"
     },
-    {"id": "sec_resource", "label": "Resource Identity", "type": "section"},
+    {
+      "id": "sec_resource",
+      "label": "Resource Identity",
+      "type": "section"
+    },
     {
       "id": "service_name",
       "label": "Service name",
@@ -91,10 +104,22 @@
       "type": "select",
       "default": "production",
       "options": [
-        {"value": "production", "label": "Production"},
-        {"value": "staging", "label": "Staging"},
-        {"value": "development", "label": "Development"},
-        {"value": "test", "label": "Test"}
+        {
+          "value": "production",
+          "label": "Production"
+        },
+        {
+          "value": "staging",
+          "label": "Staging"
+        },
+        {
+          "value": "development",
+          "label": "Development"
+        },
+        {
+          "value": "test",
+          "label": "Test"
+        }
       ],
       "section": "sec_resource"
     },
@@ -105,7 +130,12 @@
       "default": "",
       "section": "sec_resource"
     },
-    {"id": "sec_signals", "label": "Signals and Cadence", "type": "section", "collapsed": false},
+    {
+      "id": "sec_signals",
+      "label": "Signals and Cadence",
+      "type": "section",
+      "collapsed": false
+    },
     {
       "id": "enable_metrics",
       "label": "Export OTLP metrics",
@@ -155,39 +185,130 @@
       "default": false,
       "section": "sec_signals"
     },
-    {"id": "sec_collectors", "label": "Metric Collectors", "type": "section"},
-    {"id": "include_m3u_stats", "label": "M3U statistics", "type": "boolean", "default": true, "section": "sec_collectors"},
-    {"id": "include_epg_stats", "label": "EPG statistics", "type": "boolean", "default": true, "section": "sec_collectors"},
-    {"id": "include_plugin_stats", "label": "Plugin statistics", "type": "boolean", "default": true, "section": "sec_collectors"},
-    {"id": "include_client_stats", "label": "Client statistics", "type": "boolean", "default": true, "section": "sec_collectors"},
-    {"id": "include_channel_info", "label": "Per-channel source information", "type": "boolean", "default": false, "section": "sec_collectors"},
-    {"id": "include_user_stats", "label": "Per-user statistics", "type": "boolean", "default": false, "section": "sec_collectors"},
-    {"id": "include_source_urls", "label": "Include scrubbed source URLs", "type": "boolean", "default": false, "section": "sec_collectors"},
-    {"id": "include_integration_packet_slapper", "label": "Packet Slapper statistics", "type": "boolean", "default": false, "section": "sec_collectors"},
-    {"id": "include_integration_stream_usage", "label": "Stream Usage statistics", "type": "boolean", "default": false, "section": "sec_collectors"},
-    {"id": "sec_identity", "label": "Client Identity", "type": "section"},
+    {
+      "id": "sec_collectors",
+      "label": "Metric Collectors",
+      "type": "section"
+    },
+    {
+      "id": "include_m3u_stats",
+      "label": "M3U statistics",
+      "type": "boolean",
+      "default": true,
+      "section": "sec_collectors"
+    },
+    {
+      "id": "include_epg_stats",
+      "label": "EPG statistics",
+      "type": "boolean",
+      "default": true,
+      "section": "sec_collectors"
+    },
+    {
+      "id": "include_plugin_stats",
+      "label": "Plugin statistics",
+      "type": "boolean",
+      "default": true,
+      "section": "sec_collectors"
+    },
+    {
+      "id": "include_client_stats",
+      "label": "Client statistics",
+      "type": "boolean",
+      "default": true,
+      "section": "sec_collectors"
+    },
+    {
+      "id": "include_channel_info",
+      "label": "Per-channel source information",
+      "type": "boolean",
+      "default": false,
+      "section": "sec_collectors"
+    },
+    {
+      "id": "include_user_stats",
+      "label": "Per-user statistics",
+      "type": "boolean",
+      "default": false,
+      "section": "sec_collectors"
+    },
+    {
+      "id": "include_source_urls",
+      "label": "Include scrubbed source URLs",
+      "type": "boolean",
+      "default": false,
+      "section": "sec_collectors"
+    },
+    {
+      "id": "include_integration_packet_slapper",
+      "label": "Packet Slapper statistics",
+      "type": "boolean",
+      "default": false,
+      "section": "sec_collectors"
+    },
+    {
+      "id": "include_integration_stream_usage",
+      "label": "Stream Usage statistics",
+      "type": "boolean",
+      "default": false,
+      "section": "sec_collectors"
+    },
+    {
+      "id": "sec_identity",
+      "label": "Client Identity",
+      "type": "section"
+    },
     {
       "id": "client_identity_mode",
       "label": "Client identity mode",
       "type": "select",
       "default": "device_and_app",
       "options": [
-        {"value": "device_and_app", "label": "Device and app"},
-        {"value": "channel_aggregate", "label": "Channel aggregate"},
-        {"value": "full_client_id", "label": "Full client ID"}
+        {
+          "value": "device_and_app",
+          "label": "Device and app"
+        },
+        {
+          "value": "channel_aggregate",
+          "label": "Channel aggregate"
+        },
+        {
+          "value": "full_client_id",
+          "label": "Full client ID"
+        }
       ],
       "section": "sec_identity"
     },
-    {"id": "include_client_ip", "label": "Include client IP address", "type": "boolean", "default": true, "section": "sec_identity"},
-    {"id": "resolve_client_hostnames", "label": "Resolve client hostnames", "type": "boolean", "default": false, "section": "sec_identity"},
+    {
+      "id": "include_client_ip",
+      "label": "Include client IP address",
+      "type": "boolean",
+      "default": true,
+      "section": "sec_identity"
+    },
+    {
+      "id": "resolve_client_hostnames",
+      "label": "Resolve client hostnames",
+      "type": "boolean",
+      "default": false,
+      "section": "sec_identity"
+    },
     {
       "id": "client_device_map",
       "label": "Client device map",
       "type": "table",
       "default": [],
       "columns": [
-        {"id": "ip", "label": "IP address", "type": "string"},
-        {"id": "device_name", "label": "Device name", "type": "string"}
+        {
+          "id": "ip",
+          "label": "IP address",
+          "type": "string"
+        },
+        {
+          "id": "device_name",
+          "label": "Device name",
+          "type": "string"
+        }
       ],
       "section": "sec_identity"
     }

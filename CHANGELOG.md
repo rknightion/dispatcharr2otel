@@ -1,0 +1,22 @@
+# Changelog
+
+## [0.1.0](https://github.com/rknightion/dispatcharr2otel/compare/v0.1.0...v0.1.0) (2026-12-09)
+
+
+### Features
+
+* add an example Grafana dashboard ([#34](https://github.com/rknightion/dispatcharr2otel/issues/34)) ([273a9e3](https://github.com/rknightion/dispatcharr2otel/commit/273a9e365ad560e02a330b537b6c939b64c3f875))
+* add plugin settings, durable state and OTLP transport ([#17](https://github.com/rknightion/dispatcharr2otel/issues/17)) ([0b439d9](https://github.com/rknightion/dispatcharr2otel/commit/0b439d906561e0426495a90ec808ce5f17e47e75))
+* collect Dispatcharr metrics with bounded client identity ([#20](https://github.com/rknightion/dispatcharr2otel/issues/20)) ([ab70685](https://github.com/rknightion/dispatcharr2otel/commit/ab70685853b3a85b126f6768c74c3c72958f5334))
+* collect redacted logs and correlate Dispatcharr traces ([#22](https://github.com/rknightion/dispatcharr2otel/issues/22)) ([9770169](https://github.com/rknightion/dispatcharr2otel/commit/97701690b4e62cd702f18845ca1cb65d167477d9))
+* define the telemetry schema and enforce generation in CI ([#12](https://github.com/rknightion/dispatcharr2otel/issues/12)) ([1215909](https://github.com/rknightion/dispatcharr2otel/commit/1215909eec4c7d86a01583f928a1807e8aa3dffa))
+* log export failures and export more speed test fields ([#35](https://github.com/rknightion/dispatcharr2otel/issues/35)) ([1ddd7a4](https://github.com/rknightion/dispatcharr2otel/commit/1ddd7a4b86d8d6b5a7a169c942a2b8baa715712b))
+* validate telemetry on the wire and document dev rollout ([#27](https://github.com/rknightion/dispatcharr2otel/issues/27)) ([d891374](https://github.com/rknightion/dispatcharr2otel/commit/d891374c5558b7287233d3cef8b151ec7fd504f0))
+* wire the leader telemetry service and shutdown ([#24](https://github.com/rknightion/dispatcharr2otel/issues/24)) ([3c146f2](https://github.com/rknightion/dispatcharr2otel/commit/3c146f27711394a71a220875afe9da908c923053))
+
+
+### Bug Fixes
+
+* give presence and index gauges annotation units ([#33](https://github.com/rknightion/dispatcharr2otel/issues/33)) ([1cfb558](https://github.com/rknightion/dispatcharr2otel/commit/1cfb558b99102a74fe305dbf11933a262ad100aa))
+* name the cause of network-level export failures ([#37](https://github.com/rknightion/dispatcharr2otel/issues/37)) ([30dd6cf](https://github.com/rknightion/dispatcharr2otel/commit/30dd6cfea91c0a45829ee838ddea0c24ee90e2c5))
+* use guarded HTTP factories in manifest v2 ([#30](https://github.com/rknightion/dispatcharr2otel/issues/30)) ([cde26e1](https://github.com/rknightion/dispatcharr2otel/commit/cde26e1ffc4a9065f32a311d5c20edb6cc311487))
