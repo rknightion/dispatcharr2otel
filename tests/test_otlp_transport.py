@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+import errno
 import gzip
 import logging
 import socket
@@ -590,6 +591,58 @@ def test_stop_prevents_send_retry_and_later_chunks(wire_server: WireServer) -> N
     assert not exporter.export_logs([_LOG] * 501, event, on_chunk_ack=ack_and_stop)
     assert acks == [500]
     assert len(wire_server.received) == 2
+
+
+@pytest.mark.parametrize(
+    ("error", "cause"),
+    [
+        (URLError(socket.gaierror(-2, "canary-host")), "DNS lookup failed"),
+        (
+            URLError(ssl.SSLCertVerificationError(1, "canary-cert")),
+            "TLS certificate verification failed",
+        ),
+        (URLError(ssl.SSLError(1, "canary-tls")), "TLS handshake failed"),
+        (URLError(ConnectionRefusedError(111, "canary-refused")), "connection refused"),
+        (ConnectionResetError(104, "canary-reset"), "connection reset"),
+        (URLError(OSError(errno.EHOSTUNREACH, "canary-route")), "network unreachable"),
+        (PermissionError("canary-sandbox"), "outbound network blocked by Dispatcharr"),
+        (URLError(OSError(errno.EIO, "canary-other")), "network error"),
+    ],
+)
+def test_network_failures_log_a_safe_named_cause(
+    wire_server: WireServer,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: BaseException,
+    cause: str,
+) -> None:
+    exporter = wire_server.exporter()
+    caplog.set_level(logging.WARNING, logger="dispatcharr2otel.otlp")
+
+    def fail(opener: object, req: object, *, timeout: float) -> None:
+        raise error
+
+    monkeypatch.setattr(otlp.request.OpenerDirector, "open", fail)
+    assert not exporter.export_traces([_SPAN], StopProbe(), max_retries=0)
+    assert [record.getMessage() for record in caplog.records] == [
+        f"OTLP traces export failed: {cause}"
+    ]
+    assert "canary" not in caplog.text
+    # The published drop reason stays "network"; only the log names the sub-cause.
+    assert [drop.reason for drop in exporter.stats_snapshot().dropped] == ["network"]
+
+
+def test_unloadable_ca_bundle_is_named(
+    wire_server: WireServer, caplog: pytest.LogCaptureFixture, tmp_path
+) -> None:
+    exporter = OtlpHttpExporter(
+        wire_server.config(otlp_ca_bundle=str(tmp_path / "missing.pem")), _RESOURCE
+    )
+    caplog.set_level(logging.WARNING, logger="dispatcharr2otel.otlp")
+    assert not exporter.export_traces([_SPAN], StopProbe(), max_retries=0)
+    assert [record.getMessage() for record in caplog.records] == [
+        "OTLP traces export failed: the CA bundle could not be loaded"
+    ]
 
 
 def test_trace_flush_passes_remaining_deadline_and_never_retries_when_disabled(

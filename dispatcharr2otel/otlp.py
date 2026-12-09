@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import gzip
 import logging
 import ssl
@@ -15,7 +16,7 @@ from email.utils import parsedate_to_datetime
 from functools import partial
 from http.client import HTTPConnection, HTTPException, HTTPResponse, HTTPSConnection
 from io import BufferedReader, RawIOBase
-from socket import SocketIO, socket
+from socket import SocketIO, gaierror, socket
 from struct import error as StructError
 from struct import pack
 from typing import Final, Literal, Protocol
@@ -390,6 +391,8 @@ class _Attempt:
     retryable: bool = False
     rejected: int = 0
     retry_after: float = 0.0
+    # Log-only sub-cause of a "network" failure; the published drop reason stays "network".
+    detail: str | None = None
 
 
 def _remaining_timeout(deadline: float, timeout: float) -> float:
@@ -594,6 +597,40 @@ def _retry_after_seconds(headers: Message) -> float:
     return max(0.0, when.timestamp() - time.time())
 
 
+_NETWORK_CAUSES: Final = {
+    "dns": "DNS lookup failed",
+    "tls_verify": "TLS certificate verification failed",
+    "tls": "TLS handshake failed",
+    "refused": "connection refused",
+    "reset": "connection reset",
+    "unreachable": "network unreachable",
+    "blocked": "outbound network blocked by Dispatcharr",
+    "ca_bundle": "the CA bundle could not be loaded",
+    "invalid_response": "invalid or truncated response",
+}
+
+
+def _network_detail(error: BaseException) -> str | None:
+    """Classify a connection failure by exception type and errno only, never its text."""
+    if isinstance(error, URLError) and isinstance(error.reason, BaseException):
+        error = error.reason
+    if isinstance(error, gaierror):
+        return "dns"
+    if isinstance(error, ssl.SSLCertVerificationError):
+        return "tls_verify"
+    if isinstance(error, ssl.SSLError):
+        return "tls"
+    if isinstance(error, ConnectionRefusedError):
+        return "refused"
+    if isinstance(error, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+        return "reset"
+    if isinstance(error, PermissionError):
+        return "blocked"
+    if isinstance(error, OSError) and error.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH):
+        return "unreachable"
+    return None
+
+
 def _failure_cause(result: _Attempt) -> tuple[str, str] | None:
     """Return a fixed rate-limit key and a message built only from status, reason and counts.
 
@@ -613,6 +650,8 @@ def _failure_cause(result: _Attempt) -> tuple[str, str] | None:
     if result.reason == "timeout":
         return "timeout", "timed out"
     if result.reason == "network":
+        if result.detail in _NETWORK_CAUSES:
+            return f"network_{result.detail}", _NETWORK_CAUSES[result.detail]
         return "network", "network error"
     return None
 
@@ -886,7 +925,7 @@ class OtlpHttpExporter:
                     request.ProxyHandler({}), _OtlpHandler(tls), _NoRedirect()
                 )
         except (OSError, ValueError):
-            return _Attempt(reason="network")
+            return _Attempt(reason="network", detail="ca_bundle")
         try:
             headers = dict(self._config.otlp_headers)
             headers["Content-Type"] = "application/x-protobuf"
@@ -920,11 +959,13 @@ class OtlpHttpExporter:
                     fragment = response.read1(_MAX_RESPONSE_BYTES + 1 - len(body))
                     if not fragment:
                         if response.length:  # read1() can return EOF before Content-Length.
-                            return _Attempt(reason="network", retryable=True)
+                            return _Attempt(
+                                reason="network", retryable=True, detail="invalid_response"
+                            )
                         break
                     body.extend(fragment)
                 if len(body) > _MAX_RESPONSE_BYTES:
-                    return _Attempt(reason="network")
+                    return _Attempt(reason="network", detail="invalid_response")
                 rejected = _rejected_items(bytes(body))
                 return _Attempt(ok=not rejected, rejected=rejected)
         except HTTPError as error:
@@ -934,13 +975,17 @@ class OtlpHttpExporter:
         except URLError as error:
             if isinstance(error.reason, TimeoutError):
                 return _Attempt(reason="timeout", retryable=True)
-            return _Attempt(reason="network", retryable=not isinstance(error.reason, ssl.SSLError))
+            return _Attempt(
+                reason="network",
+                retryable=not isinstance(error.reason, ssl.SSLError),
+                detail=_network_detail(error),
+            )
         except TimeoutError:
             return _Attempt(reason="timeout", retryable=True)
-        except (ssl.SSLError, PermissionError, ValueError):
-            return _Attempt(reason="network")
-        except (OSError, HTTPException):
-            return _Attempt(reason="network", retryable=True)
+        except (ssl.SSLError, PermissionError, ValueError) as error:
+            return _Attempt(reason="network", detail=_network_detail(error))
+        except (OSError, HTTPException) as error:
+            return _Attempt(reason="network", retryable=True, detail=_network_detail(error))
 
 
 def test_connection(config: RuntimeConfig) -> dict[str, str]:
