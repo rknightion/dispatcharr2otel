@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import logging
 import ssl
 import time
 from collections.abc import Buffer, Callable, Iterable, Iterator, Sequence
@@ -35,6 +36,9 @@ MAX_PROTOBUF_BYTES: Final = 1_000_000
 _MAX_RESPONSE_BYTES: Final = 65_536
 _RETRY_DELAY: Final = 0.5
 _RETRYABLE: Final = frozenset({429, 502, 503, 504})
+# One warning per signal and cause in this window keeps a dead receiver from flooding the log.
+_FAILURE_LOG_INTERVAL: Final = 300.0
+_LOG = logging.getLogger(__name__)
 
 AttrValue = str | int | float | bool
 Attributes = tuple[tuple[str, AttrValue], ...]
@@ -590,6 +594,22 @@ def _retry_after_seconds(headers: Message) -> float:
     return max(0.0, when.timestamp() - time.time())
 
 
+def _failure_cause(result: _Attempt) -> str:
+    """Describe a failed attempt by status or reason only, never by endpoint or headers."""
+    if result.status in (401, 403):
+        return (
+            f"HTTP {result.status}, the receiver rejected the credentials;"
+            " exports are paused until the OTLP settings change"
+        )
+    if result.status == 429:
+        return "HTTP 429, the receiver is rate limiting"
+    if result.rejected:
+        return f"the receiver rejected {result.rejected} items"
+    if result.status is not None:
+        return f"HTTP {result.status}"
+    return {"timeout": "timed out", "network": "network error"}.get(result.reason or "", "failed")
+
+
 def _http_failure(status: int, headers: Message) -> _Attempt:
     reason: DropReason = "http_5xx" if status >= 500 else "http_4xx" if status >= 400 else "network"
     return _Attempt(
@@ -614,6 +634,7 @@ class OtlpHttpExporter:
         self._dropped: dict[tuple[Signal, DropReason], int] = {}
         self._rejected = 0
         self._oversized = 0
+        self._failure_logged: dict[tuple[Signal, str], float] = {}
 
     def update_config(self, config: RuntimeConfig, resource_attrs: Attributes) -> None:
         """Replace settings and resource; only a settings change clears auth pause."""
@@ -760,6 +781,22 @@ class OtlpHttpExporter:
         key = (signal, reason)
         self._dropped[key] = self._dropped.get(key, 0) + count
 
+    def _log_outcome(self, signal: Signal, result: _Attempt, now: float) -> None:
+        if result.ok:
+            if any(key[0] == signal for key in self._failure_logged):
+                self._failure_logged = {
+                    key: at for key, at in self._failure_logged.items() if key[0] != signal
+                }
+                _LOG.info("OTLP %s exports are succeeding again", signal)
+            return
+        cause = _failure_cause(result)
+        key = (signal, cause)
+        last = self._failure_logged.get(key)
+        if last is not None and now - last < _FAILURE_LOG_INTERVAL:
+            return
+        self._failure_logged[key] = now
+        _LOG.warning("OTLP %s export failed: %s", signal, cause)
+
     def _send(
         self,
         signal: Signal,
@@ -782,6 +819,7 @@ class OtlpHttpExporter:
             if result.ok and deadline is not None and finished >= deadline:
                 result = _Attempt(reason="timeout")
             outcome: Outcome = "success" if result.ok else "failure"
+            self._log_outcome(signal, result, finished)
             key = (signal, outcome)
             previous = self._batches.get(key, (0, 0.0))[0]
             self._batches[key] = (previous + 1, finished - started)

@@ -105,8 +105,8 @@ a suffix and counters end in `_total`. Other receivers may keep the OTLP name. S
 Sum M3U account counts across status values for the old total. The old active-account total
 is not exported separately from refresh status.
 Speed test bandwidth combines download and upload using `dispatcharr.speedtest.direction`
-and converts Mbps to bit/s. Idle ping and jitter use `dispatcharr.speedtest.latency.kind`
-and convert milliseconds to seconds. Stream transfer uses bytes rather than megabytes.
+and converts Mbps to bit/s. Idle, loaded and bufferbloat latency use `dispatcharr.speedtest.latency.kind`
+and convert milliseconds to seconds. Packet loss is a fraction, not a percentage. Stream transfer uses bytes rather than megabytes.
 Server information retains display name, country and ISP, not the host or location labels.
 
 {% set suffixes = {"1": "_ratio", "By": "_bytes", "s": "_seconds", "d": "_days", "bit/s": "_bit_per_second", "{frame}/s": "_per_second"} %}
@@ -124,6 +124,3 @@ Server information retains display name, country and ISP, not the host or locati
 | `dispatcharr_stream_programming` | No replacement metric. Programme titles would cause high series churn. | - |
 | `dispatcharr_exporter_port` | Not exported. | - |
 | `dispatcharr_exporter_settings_info` | Not exported. | - |
-| `dispatcharr_speedtest_packet_loss_percent` | Not in the supported speed test schema. | - |
-| `dispatcharr_speedtest_download_latency_ms` | Not in the supported speed test schema. | - |
-| `dispatcharr_speedtest_upload_latency_ms` | Not in the supported speed test schema. | - |

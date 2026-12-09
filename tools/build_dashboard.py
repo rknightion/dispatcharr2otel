@@ -1054,7 +1054,17 @@ i_srv = table(
         "dispatcharr_speedtest_server_name": "Server",
         "dispatcharr_speedtest_server_country": "Country",
         "dispatcharr_speedtest_isp": "ISP",
+        "dispatcharr_speedtest_bufferbloat_grade": "Bufferbloat grade",
+        "dispatcharr_speedtest_via_vpn": "Via VPN",
     },
+)
+i_loss = stat(
+    "Speed test packet loss",
+    f"dispatcharr_speedtest_packet_loss_ratio{{{SEL}}}",
+    unit="percentunit",
+    decimals=1,
+    colormode="background",
+    steps=[GREEN, {"color": "orange", "value": 0.01}, {"color": "red", "value": 0.05}],
 )
 
 # ---------------------------------------------------------------------------
@@ -1333,7 +1343,7 @@ TABS = [
                 "Packet Slapper speed tests",
                 [
                     (8, [(i_bw, 9), (i_lat, 9), (i_last, 6)]),
-                    (5, [(i_ok, 6), (i_srv, 18)]),
+                    (5, [(i_ok, 6), (i_loss, 6), (i_srv, 12)]),
                 ],
             ),
         ],

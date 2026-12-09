@@ -7,7 +7,11 @@ from pathlib import Path
 
 _REGISTRY = Path(__file__).resolve().parents[1] / "registry" / "metrics.yaml"
 # A unit of "1" makes Prometheus receivers append "_ratio", so only true fractions may use it.
-_RATIOS = {"dispatcharr.m3u.profile.connections.utilization", "dispatcharr.stream.buffering_speed"}
+_RATIOS = {
+    "dispatcharr.m3u.profile.connections.utilization",
+    "dispatcharr.speedtest.packet_loss",
+    "dispatcharr.stream.buffering_speed",
+}
 
 
 def test_only_true_ratios_use_the_dimensionless_unit() -> None:

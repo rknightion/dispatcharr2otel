@@ -83,19 +83,44 @@ def collect_packet_slapper(out: MetricBuffer, redis: RedisClient | None) -> None
             sem.VALUE_DISPATCHARR_SPEEDTEST_LATENCY_KIND_JITTER,
             0.001,
         ),
+        *(
+            (
+                sem.METRIC_DISPATCHARR_SPEEDTEST_LATENCY,
+                "s",
+                sem.ATTR_DISPATCHARR_SPEEDTEST_LATENCY_KIND,
+                field,
+                kind,
+                0.001,
+            )
+            for field, kind in (
+                (
+                    "download_latency_ms",
+                    sem.VALUE_DISPATCHARR_SPEEDTEST_LATENCY_KIND_DOWNLOAD_LOADED,
+                ),
+                ("upload_latency_ms", sem.VALUE_DISPATCHARR_SPEEDTEST_LATENCY_KIND_UPLOAD_LOADED),
+                ("bufferbloat_ms", sem.VALUE_DISPATCHARR_SPEEDTEST_LATENCY_KIND_BUFFERBLOAT),
+            )
+        ),
     ):
         value = number(result.get(field))
         if value is not None and value >= 0:
             out.add(metric, unit, value * scale, ((attribute, kind),))
+    loss = number(result.get("packet_loss"))
+    if loss is not None and 0 <= loss <= 100:
+        # Ookla reports a percentage; the registry unit "1" is a fraction.
+        out.add(sem.METRIC_DISPATCHARR_SPEEDTEST_PACKET_LOSS, "1", loss / 100)
     attrs: Attributes = tuple(
         (attribute, label)
         for field, attribute in (
             ("server_name", sem.ATTR_DISPATCHARR_SPEEDTEST_SERVER_NAME),
             ("server_country", sem.ATTR_DISPATCHARR_SPEEDTEST_SERVER_COUNTRY),
             ("isp", sem.ATTR_DISPATCHARR_SPEEDTEST_ISP),
+            ("bufferbloat_grade", sem.ATTR_DISPATCHARR_SPEEDTEST_BUFFERBLOAT_GRADE),
         )
         if (label := text(result.get(field)))
     )
+    if isinstance(vpn := result.get("via_vpn"), bool):
+        attrs = (*attrs, (sem.ATTR_DISPATCHARR_SPEEDTEST_VIA_VPN, vpn))
     if attrs:
         out.add(sem.METRIC_DISPATCHARR_SPEEDTEST_SERVER_INFO, "{info}", 1, attrs)
 

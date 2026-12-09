@@ -229,8 +229,11 @@ attributes:
   - key: dispatcharr.speedtest.latency.kind
     type:
       members:
-        - {id: ping, stability: development}
-        - {id: jitter, stability: development}
+        - {id: ping, stability: development, brief: Idle ping.}
+        - {id: jitter, stability: development, brief: Idle ping jitter.}
+        - {id: download_loaded, stability: development, brief: Ping while the download test runs.}
+        - {id: upload_loaded, stability: development, brief: Ping while the upload test runs.}
+        - {id: bufferbloat, stability: development, brief: Extra delay under load (bufferbloat).}
     stability: development
     brief: Which speed test latency measurement is reported.
   - key: dispatcharr.speedtest.server.name
@@ -248,6 +251,15 @@ attributes:
     stability: development
     brief: ISP display name reported by the speed test.
     examples: [Example Network]
+  - key: dispatcharr.speedtest.bufferbloat.grade
+    type: string
+    stability: development
+    brief: Bufferbloat grade from A+ to F reported by the speed test.
+    examples: [A+, B]
+  - key: dispatcharr.speedtest.via_vpn
+    type: boolean
+    stability: development
+    brief: Whether the speed test left through a VPN interface.
   - key: dispatcharr.usage.period
     type:
       members:
