@@ -117,7 +117,7 @@ class ProxyCollector:
             username = client.username or self._user(client.user_id)
             if username and username.casefold() != "unknown":
                 info += ((sem.ATTR_USER_NAME, username),)
-        self.out.add(sem.METRIC_DISPATCHARR_CLIENT_INFO, "1", 1, info)
+        self.out.add(sem.METRIC_DISPATCHARR_CLIENT_INFO, "{info}", 1, info)
         self.out.add(sem.METRIC_DISPATCHARR_CLIENT_ACTIVE, "{client}", 1, base, combine="sum")
         self.out.add(
             sem.METRIC_DISPATCHARR_CLIENT_CONNECTION_DURATION, "s", client.duration, numeric
@@ -180,7 +180,7 @@ class ProxyCollector:
         ):
             if label := text(value):
                 attrs += ((key, label),)
-        self.out.add(sem.METRIC_DISPATCHARR_STREAM_METADATA_INFO, "1", 1, attrs)
+        self.out.add(sem.METRIC_DISPATCHARR_STREAM_METADATA_INFO, "{info}", 1, attrs)
 
     def live(self) -> None:
         metadata = _dispatcharr.load_channel_metadata()
@@ -285,7 +285,7 @@ class ProxyCollector:
                 .values_list("order", flat=True)
                 .first()
             )
-            self.out.add(sem.METRIC_DISPATCHARR_STREAM_FAILOVER_INDEX, "1", index, attrs)
+            self.out.add(sem.METRIC_DISPATCHARR_STREAM_FAILOVER_INDEX, "{index}", index, attrs)
         # SOURCE_FPS is present on the pinned runtime but not the fixed field protocol.
         fps = _scaled(data.get("source_fps"))
         self.out.add(

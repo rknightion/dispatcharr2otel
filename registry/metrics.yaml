@@ -72,7 +72,7 @@ metrics:
       legacy_metrics: [dispatcharr_m3u_accounts, dispatcharr_m3u_account_status]
   - name: dispatcharr.m3u.account.status
     instrument: gauge
-    unit: '1'
+    unit: '{status}'
     stability: development
     brief: Presence of an M3U account in the reported status.
     attributes: [{ref_group: dispatcharr.metric.m3u.account}]
@@ -153,14 +153,14 @@ metrics:
     annotations: {value_type: int, legacy_metrics: [dispatcharr_epg_sources]}
   - name: dispatcharr.epg.source.status
     instrument: gauge
-    unit: '1'
+    unit: '{status}'
     stability: development
     brief: Presence of a programme guide source in the reported status.
     attributes: [{ref_group: dispatcharr.metric.epg.source}]
     annotations: {value_type: int, legacy_metrics: [dispatcharr_epg_source_status]}
   - name: dispatcharr.epg.source.priority
     instrument: gauge
-    unit: '1'
+    unit: '{priority}'
     stability: development
     brief: Configured priority of the programme guide source.
     attributes: [{ref_group: dispatcharr.metric.epg.source}]
@@ -188,7 +188,7 @@ metrics:
     annotations: {value_type: int, legacy_metrics: [dispatcharr_user_date_joined_timestamp]}
   - name: dispatcharr.user.info
     instrument: gauge
-    unit: '1'
+    unit: '{info}'
     stability: development
     brief: Presence of the user and their account level.
     attributes: [{ref: user.name}, {ref: user.id}, {ref: dispatcharr.user.level}]
@@ -202,7 +202,7 @@ metrics:
     annotations: {value_type: int, legacy_metrics: [dispatcharr_plugins]}
   - name: dispatcharr.plugin.info
     instrument: gauge
-    unit: '1'
+    unit: '{info}'
     stability: development
     brief: Presence of an installed plugin and its version and enabled state.
     attributes:
@@ -259,7 +259,7 @@ metrics:
     annotations: {value_type: int, legacy_metrics: [dispatcharr_stream_available_streams]}
   - name: dispatcharr.stream.failover_index
     instrument: gauge
-    unit: '1'
+    unit: '{index}'
     stability: development
     brief: Index of the active source in the stream's failover list.
     attributes: [{ref_group: dispatcharr.metric.stream}]
@@ -311,7 +311,7 @@ metrics:
     annotations: {value_type: double, legacy_metrics: [dispatcharr_stream_buffering_speed]}
   - name: dispatcharr.stream.metadata.info
     instrument: gauge
-    unit: '1'
+    unit: '{info}'
     stability: development
     brief: Presence of stream codec and resolution metadata.
     attributes:
@@ -329,7 +329,7 @@ metrics:
     annotations: {value_type: int, legacy_metrics: [dispatcharr_active_clients]}
   - name: dispatcharr.client.info
     instrument: gauge
-    unit: '1'
+    unit: '{info}'
     stability: development
     brief: Presence of a client with the reported identity dimensions.
     attributes:
@@ -369,7 +369,7 @@ metrics:
         - dispatcharr_client_current_transfer_rate_bps
   - name: dispatcharr.instance.info
     instrument: gauge
-    unit: '1'
+    unit: '{info}'
     stability: development
     brief: Presence of a Dispatcharr instance with its running version.
     attributes: [{ref: service.version}]
@@ -420,7 +420,7 @@ metrics:
       legacy_metrics: [dispatcharr_speedtest_last_attempt_timestamp_seconds]
   - name: dispatcharr.speedtest.last_attempt_success
     instrument: gauge
-    unit: '1'
+    unit: '{success}'
     stability: development
     brief: One if the last speed test attempt succeeded, otherwise zero.
     annotations: {value_type: int, legacy_metrics: [dispatcharr_speedtest_last_attempt_success]}
@@ -458,7 +458,7 @@ metrics:
       legacy_metrics: [dispatcharr_speedtest_latency_ms, dispatcharr_speedtest_jitter_ms]
   - name: dispatcharr.speedtest.server.info
     instrument: gauge
-    unit: '1'
+    unit: '{info}'
     stability: development
     brief: Presence of server and network metadata from the latest successful speed test.
     attributes:

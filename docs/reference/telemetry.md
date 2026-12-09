@@ -42,15 +42,15 @@ counter resets. Stream usage direction is `receive` for ingress and `transmit` f
 | `dispatcharr.channel.sources` | Gauge | `int` | `{stream}` | `dispatcharr.channel.group`, `dispatcharr.channel.name`, `dispatcharr.channel.number` | Number of stream sources configured for the channel. |
 | `dispatcharr.client.active` | Gauge | `int` | `{client}` | `dispatcharr.channel.number`, `dispatcharr.client.device`, `dispatcharr.stream.type`, `user_agent.name` | Number of active proxy clients. |
 | `dispatcharr.client.connection.duration` | Gauge | `double` | `s` | `client.address` (opt-in), `dispatcharr.channel.number`, `dispatcharr.client.device`, `dispatcharr.client.id` (opt-in), `dispatcharr.stream.type`, `user_agent.name` | Elapsed time of a client connection. |
-| `dispatcharr.client.info` | Gauge | `int` | `1` | `dispatcharr.channel.number`, `dispatcharr.client.device`, `dispatcharr.stream.type`, `user.name`, `user_agent.name` | Presence of a client with the reported identity dimensions. |
+| `dispatcharr.client.info` | Gauge | `int` | `{info}` | `dispatcharr.channel.number`, `dispatcharr.client.device`, `dispatcharr.stream.type`, `user.name`, `user_agent.name` | Presence of a client with the reported identity dimensions. |
 | `dispatcharr.client.transfer` | Gauge | `int` | `By` | `client.address` (opt-in), `dispatcharr.channel.number`, `dispatcharr.client.device`, `dispatcharr.client.id` (opt-in), `dispatcharr.stream.type`, `user_agent.name` | Bytes transferred to connected clients. This gauge can fall when clients disconnect. |
 | `dispatcharr.client.transfer.rate` | Gauge | `double` | `bit/s` | `client.address` (opt-in), `dispatcharr.channel.number`, `dispatcharr.client.device`, `dispatcharr.client.id` (opt-in), `dispatcharr.rate.kind`, `dispatcharr.stream.type`, `user_agent.name` | Transfer rate to connected clients. |
 | `dispatcharr.epg.source.count` | Gauge | `int` | `{source}` | `dispatcharr.epg.source.status` | Number of programme guide sources by status. |
-| `dispatcharr.epg.source.priority` | Gauge | `int` | `1` | `dispatcharr.epg.source.name`, `dispatcharr.epg.source.status`, `dispatcharr.epg.source.type` | Configured priority of the programme guide source. |
-| `dispatcharr.epg.source.status` | Gauge | `int` | `1` | `dispatcharr.epg.source.name`, `dispatcharr.epg.source.status`, `dispatcharr.epg.source.type` | Presence of a programme guide source in the reported status. |
-| `dispatcharr.instance.info` | Gauge | `int` | `1` | `service.version` | Presence of a Dispatcharr instance with its running version. |
+| `dispatcharr.epg.source.priority` | Gauge | `int` | `{priority}` | `dispatcharr.epg.source.name`, `dispatcharr.epg.source.status`, `dispatcharr.epg.source.type` | Configured priority of the programme guide source. |
+| `dispatcharr.epg.source.status` | Gauge | `int` | `{status}` | `dispatcharr.epg.source.name`, `dispatcharr.epg.source.status`, `dispatcharr.epg.source.type` | Presence of a programme guide source in the reported status. |
+| `dispatcharr.instance.info` | Gauge | `int` | `{info}` | `service.version` | Presence of a Dispatcharr instance with its running version. |
 | `dispatcharr.m3u.account.count` | Gauge | `int` | `{account}` | `dispatcharr.m3u.account.status` | Number of M3U accounts by status. |
-| `dispatcharr.m3u.account.status` | Gauge | `int` | `1` | `dispatcharr.m3u.account.name`, `dispatcharr.m3u.account.status`, `dispatcharr.m3u.account.type`, `server.address` (opt-in) | Presence of an M3U account in the reported status. |
+| `dispatcharr.m3u.account.status` | Gauge | `int` | `{status}` | `dispatcharr.m3u.account.name`, `dispatcharr.m3u.account.status`, `dispatcharr.m3u.account.type`, `server.address` (opt-in) | Presence of an M3U account in the reported status. |
 | `dispatcharr.m3u.account.streams` | Gauge | `int` | `{stream}` | `dispatcharr.m3u.account.name`, `dispatcharr.m3u.account.status`, `dispatcharr.m3u.account.type`, `server.address` (opt-in) | Number of streams in an M3U account. |
 | `dispatcharr.m3u.profile.connections` | Gauge | `int` | `{connection}` | `dispatcharr.m3u.account.name`, `dispatcharr.m3u.profile.name` | Active connections for an M3U profile. |
 | `dispatcharr.m3u.profile.connections.limit` | Gauge | `int` | `{connection}` | `dispatcharr.m3u.account.name`, `dispatcharr.m3u.profile.name` | Configured connection limit for an M3U profile. |
@@ -61,24 +61,24 @@ counter resets. Stream usage direction is `receive` for ingress and `transmit` f
 | `dispatcharr.otel.export.dropped` | Monotonic Sum (cumulative) | `int` | `{item}` | `dispatcharr.drop.reason`, `dispatcharr.signal` | Number of dropped telemetry items by signal and reason. Cumulative monotonic Sum with the current leader's start time. |
 | `dispatcharr.otel.export.duration` | Gauge | `double` | `s` | `dispatcharr.export.outcome`, `dispatcharr.signal` | Elapsed time of the latest export attempt by signal and outcome. |
 | `dispatcharr.plugin.count` | Gauge | `int` | `{plugin}` | `dispatcharr.plugin.enabled` | Number of installed plugins by enabled state. |
-| `dispatcharr.plugin.info` | Gauge | `int` | `1` | `dispatcharr.plugin.enabled`, `dispatcharr.plugin.key`, `dispatcharr.plugin.version` | Presence of an installed plugin and its version and enabled state. |
+| `dispatcharr.plugin.info` | Gauge | `int` | `{info}` | `dispatcharr.plugin.enabled`, `dispatcharr.plugin.key`, `dispatcharr.plugin.version` | Presence of an installed plugin and its version and enabled state. |
 | `dispatcharr.plugin.repo.count` | Gauge | `int` | `{repo}` | None | Number of configured plugin repositories. |
 | `dispatcharr.plugin.repo.last_fetch_time` | Gauge | `int` | `s` | `dispatcharr.plugin.repo.name` | Unix time of the last fetch from a plugin repository. |
 | `dispatcharr.speedtest.bandwidth` | Gauge | `double` | `bit/s` | `dispatcharr.speedtest.direction` | Bandwidth from the latest successful speed test by direction. |
-| `dispatcharr.speedtest.last_attempt_success` | Gauge | `int` | `1` | None | One if the last speed test attempt succeeded, otherwise zero. |
+| `dispatcharr.speedtest.last_attempt_success` | Gauge | `int` | `{success}` | None | One if the last speed test attempt succeeded, otherwise zero. |
 | `dispatcharr.speedtest.last_attempt_time` | Gauge | `int` | `s` | None | Unix time of the last speed test attempt. |
 | `dispatcharr.speedtest.last_skip_time` | Gauge | `int` | `s` | None | Unix time of the last skipped speed test. |
 | `dispatcharr.speedtest.last_success_time` | Gauge | `int` | `s` | None | Unix time of the last successful speed test. |
 | `dispatcharr.speedtest.latency` | Gauge | `double` | `s` | `dispatcharr.speedtest.latency.kind` | Idle latency (ping or jitter) from the latest successful speed test. |
-| `dispatcharr.speedtest.server.info` | Gauge | `int` | `1` | `dispatcharr.speedtest.isp`, `dispatcharr.speedtest.server.country`, `dispatcharr.speedtest.server.name` | Presence of server and network metadata from the latest successful speed test. |
+| `dispatcharr.speedtest.server.info` | Gauge | `int` | `{info}` | `dispatcharr.speedtest.isp`, `dispatcharr.speedtest.server.country`, `dispatcharr.speedtest.server.name` | Presence of server and network metadata from the latest successful speed test. |
 | `dispatcharr.stream.active` | Gauge | `int` | `{stream}` | `dispatcharr.stream.type` | Number of active proxy streams by type. |
 | `dispatcharr.stream.available` | Gauge | `int` | `{stream}` | `dispatcharr.channel.name`, `dispatcharr.channel.number`, `dispatcharr.m3u.profile.name`, `dispatcharr.stream.type` | Number of available sources for a proxy stream. |
 | `dispatcharr.stream.bitrate` | Gauge | `double` | `bit/s` | `dispatcharr.channel.name`, `dispatcharr.channel.number`, `dispatcharr.m3u.profile.name`, `dispatcharr.stream.bitrate.kind`, `dispatcharr.stream.type` | Measured proxy stream bitrate. |
 | `dispatcharr.stream.buffering_speed` | Gauge | `double` | `1` | `dispatcharr.channel.name`, `dispatcharr.channel.number`, `dispatcharr.m3u.profile.name`, `dispatcharr.stream.type` | Stream buffering speed relative to real time. |
 | `dispatcharr.stream.clients` | Gauge | `int` | `{client}` | `dispatcharr.channel.name`, `dispatcharr.channel.number`, `dispatcharr.m3u.profile.name`, `dispatcharr.stream.type` | Number of connected clients of a proxy stream. |
-| `dispatcharr.stream.failover_index` | Gauge | `int` | `1` | `dispatcharr.channel.name`, `dispatcharr.channel.number`, `dispatcharr.m3u.profile.name`, `dispatcharr.stream.type` | Index of the active source in the stream's failover list. |
+| `dispatcharr.stream.failover_index` | Gauge | `int` | `{index}` | `dispatcharr.channel.name`, `dispatcharr.channel.number`, `dispatcharr.m3u.profile.name`, `dispatcharr.stream.type` | Index of the active source in the stream's failover list. |
 | `dispatcharr.stream.fps` | Gauge | `double` | `{frame}/s` | `dispatcharr.channel.name`, `dispatcharr.channel.number`, `dispatcharr.m3u.profile.name`, `dispatcharr.stream.type` | Video frames per second for a proxy stream. |
-| `dispatcharr.stream.metadata.info` | Gauge | `int` | `1` | `dispatcharr.channel.name`, `dispatcharr.channel.number`, `dispatcharr.m3u.profile.name`, `dispatcharr.stream.codec.audio`, `dispatcharr.stream.codec.video`, `dispatcharr.stream.resolution`, `dispatcharr.stream.type` | Presence of stream codec and resolution metadata. |
+| `dispatcharr.stream.metadata.info` | Gauge | `int` | `{info}` | `dispatcharr.channel.name`, `dispatcharr.channel.number`, `dispatcharr.m3u.profile.name`, `dispatcharr.stream.codec.audio`, `dispatcharr.stream.codec.video`, `dispatcharr.stream.resolution`, `dispatcharr.stream.type` | Presence of stream codec and resolution metadata. |
 | `dispatcharr.stream.transfer` | Gauge | `int` | `By` | `dispatcharr.channel.name`, `dispatcharr.channel.number`, `dispatcharr.m3u.profile.name`, `dispatcharr.stream.type` | Bytes transferred by an active stream. This gauge can fall when an active stream ends. |
 | `dispatcharr.stream.uptime` | Gauge | `double` | `s` | `dispatcharr.channel.name`, `dispatcharr.channel.number`, `dispatcharr.m3u.profile.name`, `dispatcharr.stream.type` | Elapsed time since the proxy stream started. |
 | `dispatcharr.usage.channel.transfer` | Monotonic Sum (cumulative) | `int` | `By` | `dispatcharr.channel.name`, `network.io.direction` | Lifetime sampled stream bytes by channel and direction. External cumulative monotonic Sum with an unset start time. |
@@ -87,7 +87,7 @@ counter resets. Stream usage direction is `receive` for ingress and `transmit` f
 | `dispatcharr.usage.transfer` | Monotonic Sum (cumulative) | `int` | `By` | `network.io.direction` | Lifetime sampled stream bytes by direction. External cumulative monotonic Sum with an unset start time. |
 | `dispatcharr.usage.user.transfer` | Monotonic Sum (cumulative) | `int` | `By` | `network.io.direction`, `user.name` | Lifetime sampled stream bytes by user and direction. External cumulative monotonic Sum with an unset start time. |
 | `dispatcharr.user.active_streams` | Gauge | `int` | `{stream}` | `user.name` | Number of active streams for the user. |
-| `dispatcharr.user.info` | Gauge | `int` | `1` | `dispatcharr.user.level`, `user.id`, `user.name` | Presence of the user and their account level. |
+| `dispatcharr.user.info` | Gauge | `int` | `{info}` | `dispatcharr.user.level`, `user.id`, `user.name` | Presence of the user and their account level. |
 | `dispatcharr.user.joined_time` | Gauge | `int` | `s` | `user.name` | Unix time at which the user joined. |
 | `dispatcharr.user.stream_limit` | Gauge | `int` | `{stream}` | `user.name` | Configured stream limit for the user. |
 
@@ -223,8 +223,10 @@ resource as event-derived spans; the Celery hooks propagate trace context across
 
 ## Migrating from `dispatcharr_exporter` v3.4.0
 
-Use the OTLP names and dimensions below, not the names a particular Prometheus receiver may
-derive from them. Select bitrate and transfer-rate variants using their `kind` attribute.
+The Prometheus name is what an OTLP receiver that follows the OpenTelemetry Prometheus
+compatibility rules stores, such as Grafana Cloud, Mimir or Prometheus with
+`translation_strategy: UnderscoreEscapingWithSuffixes`: dots become underscores, the unit adds
+a suffix and counters end in `_total`. Other receivers may keep the OTLP name. Select bitrate and transfer-rate variants using their `kind` attribute.
 Sum M3U account counts across status values for the old total. The old active-account total
 is not exported separately from refresh status.
 Speed test bandwidth combines download and upload using `dispatcharr.speedtest.direction`
@@ -232,75 +234,75 @@ and converts Mbps to bit/s. Idle ping and jitter use `dispatcharr.speedtest.late
 and convert milliseconds to seconds. Stream transfer uses bytes rather than megabytes.
 Server information retains display name, country and ISP, not the host or location labels.
 
-| Legacy metric | OTLP metric or replacement |
-| --- | --- |
-| `dispatcharr_channel_catchup_days` | `dispatcharr.channel.catchup_window` |
-| `dispatcharr_channels` | `dispatcharr.channel.count` |
-| `dispatcharr_channel_groups` | `dispatcharr.channel.group.count` |
-| `dispatcharr_channel_info` | `dispatcharr.channel.sources` |
-| `dispatcharr_channel_source_count` | `dispatcharr.channel.sources` |
-| `dispatcharr_active_clients` | `dispatcharr.client.active` |
-| `dispatcharr_client_connection_duration_seconds` | `dispatcharr.client.connection.duration` |
-| `dispatcharr_client_info` | `dispatcharr.client.info` |
-| `dispatcharr_client_bytes_sent` | `dispatcharr.client.transfer` |
-| `dispatcharr_client_avg_transfer_rate_bps` | `dispatcharr.client.transfer.rate` |
-| `dispatcharr_client_current_transfer_rate_bps` | `dispatcharr.client.transfer.rate` |
-| `dispatcharr_epg_sources` | `dispatcharr.epg.source.count` |
-| `dispatcharr_epg_source_priority` | `dispatcharr.epg.source.priority` |
-| `dispatcharr_epg_source_status` | `dispatcharr.epg.source.status` |
-| `dispatcharr_exporter_info` | `dispatcharr.instance.info` |
-| `dispatcharr_info` | `dispatcharr.instance.info` |
-| `dispatcharr_m3u_account_status` | `dispatcharr.m3u.account.count` |
-| `dispatcharr_m3u_accounts` | `dispatcharr.m3u.account.count` |
-| `dispatcharr_m3u_account_info` | `dispatcharr.m3u.account.status` |
-| `dispatcharr_m3u_account_stream_count` | `dispatcharr.m3u.account.streams` |
-| `dispatcharr_profile_connections` | `dispatcharr.m3u.profile.connections` |
-| `dispatcharr_stream_profile_connections` | `dispatcharr.m3u.profile.connections` |
-| `dispatcharr_profile_max_connections` | `dispatcharr.m3u.profile.connections.limit` |
-| `dispatcharr_stream_profile_max_connections` | `dispatcharr.m3u.profile.connections.limit` |
-| `dispatcharr_profile_connection_usage` | `dispatcharr.m3u.profile.connections.utilization` |
-| `dispatcharr_profile_days_to_expiry` | `dispatcharr.m3u.profile.expiry` |
-| `dispatcharr_plugins` | `dispatcharr.plugin.count` |
-| `dispatcharr_plugin_info` | `dispatcharr.plugin.info` |
-| `dispatcharr_plugin_repos` | `dispatcharr.plugin.repo.count` |
-| `dispatcharr_plugin_repo_info` | `dispatcharr.plugin.repo.last_fetch_time` |
-| `dispatcharr_plugin_repo_last_fetch_timestamp` | `dispatcharr.plugin.repo.last_fetch_time` |
-| `dispatcharr_speedtest_download_mbps` | `dispatcharr.speedtest.bandwidth` |
-| `dispatcharr_speedtest_upload_mbps` | `dispatcharr.speedtest.bandwidth` |
-| `dispatcharr_speedtest_last_attempt_success` | `dispatcharr.speedtest.last_attempt_success` |
-| `dispatcharr_speedtest_last_attempt_timestamp_seconds` | `dispatcharr.speedtest.last_attempt_time` |
-| `dispatcharr_speedtest_last_skip_timestamp_seconds` | `dispatcharr.speedtest.last_skip_time` |
-| `dispatcharr_speedtest_last_success_timestamp_seconds` | `dispatcharr.speedtest.last_success_time` |
-| `dispatcharr_speedtest_jitter_ms` | `dispatcharr.speedtest.latency` |
-| `dispatcharr_speedtest_latency_ms` | `dispatcharr.speedtest.latency` |
-| `dispatcharr_speedtest_server_info` | `dispatcharr.speedtest.server.info` |
-| `dispatcharr_active_streams` | `dispatcharr.stream.active` |
-| `dispatcharr_stream_available_streams` | `dispatcharr.stream.available` |
-| `dispatcharr_stream_avg_bitrate_bps` | `dispatcharr.stream.bitrate` |
-| `dispatcharr_stream_current_bitrate_bps` | `dispatcharr.stream.bitrate` |
-| `dispatcharr_stream_transcode_bitrate_bps` | `dispatcharr.stream.bitrate` |
-| `dispatcharr_stream_video_bitrate_bps` | `dispatcharr.stream.bitrate` |
-| `dispatcharr_stream_buffering_speed` | `dispatcharr.stream.buffering_speed` |
-| `dispatcharr_stream_active_clients` | `dispatcharr.stream.clients` |
-| `dispatcharr_stream_index` | `dispatcharr.stream.failover_index` |
-| `dispatcharr_stream_fps` | `dispatcharr.stream.fps` |
-| `dispatcharr_stream_metadata` | `dispatcharr.stream.metadata.info` |
-| `dispatcharr_stream_total_transfer_mb` | `dispatcharr.stream.transfer` |
-| `dispatcharr_stream_uptime_seconds` | `dispatcharr.stream.uptime` |
-| `dispatcharr_usage_channel_bytes_total` | `dispatcharr.usage.channel.transfer` |
-| `dispatcharr_usage_last_poll_timestamp_seconds` | `dispatcharr.usage.last_poll_time` |
-| `dispatcharr_usage_period_bytes` | `dispatcharr.usage.period.transfer` |
-| `dispatcharr_usage_bytes_total` | `dispatcharr.usage.transfer` |
-| `dispatcharr_usage_user_bytes_total` | `dispatcharr.usage.user.transfer` |
-| `dispatcharr_user_active_streams` | `dispatcharr.user.active_streams` |
-| `dispatcharr_user_info` | `dispatcharr.user.info` |
-| `dispatcharr_user_date_joined_timestamp` | `dispatcharr.user.joined_time` |
-| `dispatcharr_user_stream_limit` | `dispatcharr.user.stream_limit` |
-| `dispatcharr_stream_channel_number` | Attribute `dispatcharr.channel.number` on stream metrics. |
-| `dispatcharr_stream_id` | Attribute `dispatcharr.stream.id` on logs and spans, not a metric dimension. |
-| `dispatcharr_stream_programming` | No replacement metric. Programme titles would cause high series churn. |
-| `dispatcharr_exporter_port` | Not exported. |
-| `dispatcharr_exporter_settings_info` | Not exported. |
-| `dispatcharr_speedtest_packet_loss_percent` | Not in the supported speed test schema. |
-| `dispatcharr_speedtest_download_latency_ms` | Not in the supported speed test schema. |
-| `dispatcharr_speedtest_upload_latency_ms` | Not in the supported speed test schema. |
+| Legacy metric | OTLP metric or replacement | Prometheus name |
+| --- | --- | --- |
+| `dispatcharr_channel_catchup_days` | `dispatcharr.channel.catchup_window` | `dispatcharr_channel_catchup_window_days` |
+| `dispatcharr_channels` | `dispatcharr.channel.count` | `dispatcharr_channel_count` |
+| `dispatcharr_channel_groups` | `dispatcharr.channel.group.count` | `dispatcharr_channel_group_count` |
+| `dispatcharr_channel_info` | `dispatcharr.channel.sources` | `dispatcharr_channel_sources` |
+| `dispatcharr_channel_source_count` | `dispatcharr.channel.sources` | `dispatcharr_channel_sources` |
+| `dispatcharr_active_clients` | `dispatcharr.client.active` | `dispatcharr_client_active` |
+| `dispatcharr_client_connection_duration_seconds` | `dispatcharr.client.connection.duration` | `dispatcharr_client_connection_duration_seconds` |
+| `dispatcharr_client_info` | `dispatcharr.client.info` | `dispatcharr_client_info` |
+| `dispatcharr_client_bytes_sent` | `dispatcharr.client.transfer` | `dispatcharr_client_transfer_bytes` |
+| `dispatcharr_client_avg_transfer_rate_bps` | `dispatcharr.client.transfer.rate` | `dispatcharr_client_transfer_rate_bit_per_second` |
+| `dispatcharr_client_current_transfer_rate_bps` | `dispatcharr.client.transfer.rate` | `dispatcharr_client_transfer_rate_bit_per_second` |
+| `dispatcharr_epg_sources` | `dispatcharr.epg.source.count` | `dispatcharr_epg_source_count` |
+| `dispatcharr_epg_source_priority` | `dispatcharr.epg.source.priority` | `dispatcharr_epg_source_priority` |
+| `dispatcharr_epg_source_status` | `dispatcharr.epg.source.status` | `dispatcharr_epg_source_status` |
+| `dispatcharr_exporter_info` | `dispatcharr.instance.info` | `dispatcharr_instance_info` |
+| `dispatcharr_info` | `dispatcharr.instance.info` | `dispatcharr_instance_info` |
+| `dispatcharr_m3u_account_status` | `dispatcharr.m3u.account.count` | `dispatcharr_m3u_account_count` |
+| `dispatcharr_m3u_accounts` | `dispatcharr.m3u.account.count` | `dispatcharr_m3u_account_count` |
+| `dispatcharr_m3u_account_info` | `dispatcharr.m3u.account.status` | `dispatcharr_m3u_account_status` |
+| `dispatcharr_m3u_account_stream_count` | `dispatcharr.m3u.account.streams` | `dispatcharr_m3u_account_streams` |
+| `dispatcharr_profile_connections` | `dispatcharr.m3u.profile.connections` | `dispatcharr_m3u_profile_connections` |
+| `dispatcharr_stream_profile_connections` | `dispatcharr.m3u.profile.connections` | `dispatcharr_m3u_profile_connections` |
+| `dispatcharr_profile_max_connections` | `dispatcharr.m3u.profile.connections.limit` | `dispatcharr_m3u_profile_connections_limit` |
+| `dispatcharr_stream_profile_max_connections` | `dispatcharr.m3u.profile.connections.limit` | `dispatcharr_m3u_profile_connections_limit` |
+| `dispatcharr_profile_connection_usage` | `dispatcharr.m3u.profile.connections.utilization` | `dispatcharr_m3u_profile_connections_utilization_ratio` |
+| `dispatcharr_profile_days_to_expiry` | `dispatcharr.m3u.profile.expiry` | `dispatcharr_m3u_profile_expiry_days` |
+| `dispatcharr_plugins` | `dispatcharr.plugin.count` | `dispatcharr_plugin_count` |
+| `dispatcharr_plugin_info` | `dispatcharr.plugin.info` | `dispatcharr_plugin_info` |
+| `dispatcharr_plugin_repos` | `dispatcharr.plugin.repo.count` | `dispatcharr_plugin_repo_count` |
+| `dispatcharr_plugin_repo_info` | `dispatcharr.plugin.repo.last_fetch_time` | `dispatcharr_plugin_repo_last_fetch_time_seconds` |
+| `dispatcharr_plugin_repo_last_fetch_timestamp` | `dispatcharr.plugin.repo.last_fetch_time` | `dispatcharr_plugin_repo_last_fetch_time_seconds` |
+| `dispatcharr_speedtest_download_mbps` | `dispatcharr.speedtest.bandwidth` | `dispatcharr_speedtest_bandwidth_bit_per_second` |
+| `dispatcharr_speedtest_upload_mbps` | `dispatcharr.speedtest.bandwidth` | `dispatcharr_speedtest_bandwidth_bit_per_second` |
+| `dispatcharr_speedtest_last_attempt_success` | `dispatcharr.speedtest.last_attempt_success` | `dispatcharr_speedtest_last_attempt_success` |
+| `dispatcharr_speedtest_last_attempt_timestamp_seconds` | `dispatcharr.speedtest.last_attempt_time` | `dispatcharr_speedtest_last_attempt_time_seconds` |
+| `dispatcharr_speedtest_last_skip_timestamp_seconds` | `dispatcharr.speedtest.last_skip_time` | `dispatcharr_speedtest_last_skip_time_seconds` |
+| `dispatcharr_speedtest_last_success_timestamp_seconds` | `dispatcharr.speedtest.last_success_time` | `dispatcharr_speedtest_last_success_time_seconds` |
+| `dispatcharr_speedtest_jitter_ms` | `dispatcharr.speedtest.latency` | `dispatcharr_speedtest_latency_seconds` |
+| `dispatcharr_speedtest_latency_ms` | `dispatcharr.speedtest.latency` | `dispatcharr_speedtest_latency_seconds` |
+| `dispatcharr_speedtest_server_info` | `dispatcharr.speedtest.server.info` | `dispatcharr_speedtest_server_info` |
+| `dispatcharr_active_streams` | `dispatcharr.stream.active` | `dispatcharr_stream_active` |
+| `dispatcharr_stream_available_streams` | `dispatcharr.stream.available` | `dispatcharr_stream_available` |
+| `dispatcharr_stream_avg_bitrate_bps` | `dispatcharr.stream.bitrate` | `dispatcharr_stream_bitrate_bit_per_second` |
+| `dispatcharr_stream_current_bitrate_bps` | `dispatcharr.stream.bitrate` | `dispatcharr_stream_bitrate_bit_per_second` |
+| `dispatcharr_stream_transcode_bitrate_bps` | `dispatcharr.stream.bitrate` | `dispatcharr_stream_bitrate_bit_per_second` |
+| `dispatcharr_stream_video_bitrate_bps` | `dispatcharr.stream.bitrate` | `dispatcharr_stream_bitrate_bit_per_second` |
+| `dispatcharr_stream_buffering_speed` | `dispatcharr.stream.buffering_speed` | `dispatcharr_stream_buffering_speed_ratio` |
+| `dispatcharr_stream_active_clients` | `dispatcharr.stream.clients` | `dispatcharr_stream_clients` |
+| `dispatcharr_stream_index` | `dispatcharr.stream.failover_index` | `dispatcharr_stream_failover_index` |
+| `dispatcharr_stream_fps` | `dispatcharr.stream.fps` | `dispatcharr_stream_fps_per_second` |
+| `dispatcharr_stream_metadata` | `dispatcharr.stream.metadata.info` | `dispatcharr_stream_metadata_info` |
+| `dispatcharr_stream_total_transfer_mb` | `dispatcharr.stream.transfer` | `dispatcharr_stream_transfer_bytes` |
+| `dispatcharr_stream_uptime_seconds` | `dispatcharr.stream.uptime` | `dispatcharr_stream_uptime_seconds` |
+| `dispatcharr_usage_channel_bytes_total` | `dispatcharr.usage.channel.transfer` | `dispatcharr_usage_channel_transfer_bytes_total` |
+| `dispatcharr_usage_last_poll_timestamp_seconds` | `dispatcharr.usage.last_poll_time` | `dispatcharr_usage_last_poll_time_seconds` |
+| `dispatcharr_usage_period_bytes` | `dispatcharr.usage.period.transfer` | `dispatcharr_usage_period_transfer_bytes` |
+| `dispatcharr_usage_bytes_total` | `dispatcharr.usage.transfer` | `dispatcharr_usage_transfer_bytes_total` |
+| `dispatcharr_usage_user_bytes_total` | `dispatcharr.usage.user.transfer` | `dispatcharr_usage_user_transfer_bytes_total` |
+| `dispatcharr_user_active_streams` | `dispatcharr.user.active_streams` | `dispatcharr_user_active_streams` |
+| `dispatcharr_user_info` | `dispatcharr.user.info` | `dispatcharr_user_info` |
+| `dispatcharr_user_date_joined_timestamp` | `dispatcharr.user.joined_time` | `dispatcharr_user_joined_time_seconds` |
+| `dispatcharr_user_stream_limit` | `dispatcharr.user.stream_limit` | `dispatcharr_user_stream_limit` |
+| `dispatcharr_stream_channel_number` | Attribute `dispatcharr.channel.number` on stream metrics. | - |
+| `dispatcharr_stream_id` | Attribute `dispatcharr.stream.id` on logs and spans, not a metric dimension. | - |
+| `dispatcharr_stream_programming` | No replacement metric. Programme titles would cause high series churn. | - |
+| `dispatcharr_exporter_port` | Not exported. | - |
+| `dispatcharr_exporter_settings_info` | Not exported. | - |
+| `dispatcharr_speedtest_packet_loss_percent` | Not in the supported speed test schema. | - |
+| `dispatcharr_speedtest_download_latency_ms` | Not in the supported speed test schema. | - |
+| `dispatcharr_speedtest_upload_latency_ms` | Not in the supported speed test schema. | - |

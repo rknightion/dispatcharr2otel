@@ -98,8 +98,10 @@ resource as event-derived spans; the Celery hooks propagate trace context across
 
 ## Migrating from `dispatcharr_exporter` v3.4.0
 
-Use the OTLP names and dimensions below, not the names a particular Prometheus receiver may
-derive from them. Select bitrate and transfer-rate variants using their `kind` attribute.
+The Prometheus name is what an OTLP receiver that follows the OpenTelemetry Prometheus
+compatibility rules stores, such as Grafana Cloud, Mimir or Prometheus with
+`translation_strategy: UnderscoreEscapingWithSuffixes`: dots become underscores, the unit adds
+a suffix and counters end in `_total`. Other receivers may keep the OTLP name. Select bitrate and transfer-rate variants using their `kind` attribute.
 Sum M3U account counts across status values for the old total. The old active-account total
 is not exported separately from refresh status.
 Speed test bandwidth combines download and upload using `dispatcharr.speedtest.direction`
@@ -107,18 +109,21 @@ and converts Mbps to bit/s. Idle ping and jitter use `dispatcharr.speedtest.late
 and convert milliseconds to seconds. Stream transfer uses bytes rather than megabytes.
 Server information retains display name, country and ISP, not the host or location labels.
 
-| Legacy metric | OTLP metric or replacement |
-| --- | --- |
+{% set suffixes = {"1": "_ratio", "By": "_bytes", "s": "_seconds", "d": "_days", "bit/s": "_bit_per_second", "{frame}/s": "_per_second"} %}
+| Legacy metric | OTLP metric or replacement | Prometheus name |
+| --- | --- | --- |
 {% for metric in ctx.registry.metrics | sort(attribute='name') %}
+{% set unit_suffix = suffixes[metric.unit] if metric.unit in suffixes and (metric.unit != "1" or metric.instrument == "gauge") else "" %}
+{% set prometheus = (metric.name | replace(".", "_")) ~ unit_suffix ~ ("_total" if metric.instrument == "counter" else "") %}
 {% for legacy in metric.annotations.legacy_metrics | sort %}
-| `{{ legacy }}` | `{{ metric.name }}` |
+| `{{ legacy }}` | `{{ metric.name }}` | `{{ prometheus }}` |
 {% endfor %}
 {% endfor %}
-| `dispatcharr_stream_channel_number` | Attribute `dispatcharr.channel.number` on stream metrics. |
-| `dispatcharr_stream_id` | Attribute `dispatcharr.stream.id` on logs and spans, not a metric dimension. |
-| `dispatcharr_stream_programming` | No replacement metric. Programme titles would cause high series churn. |
-| `dispatcharr_exporter_port` | Not exported. |
-| `dispatcharr_exporter_settings_info` | Not exported. |
-| `dispatcharr_speedtest_packet_loss_percent` | Not in the supported speed test schema. |
-| `dispatcharr_speedtest_download_latency_ms` | Not in the supported speed test schema. |
-| `dispatcharr_speedtest_upload_latency_ms` | Not in the supported speed test schema. |
+| `dispatcharr_stream_channel_number` | Attribute `dispatcharr.channel.number` on stream metrics. | - |
+| `dispatcharr_stream_id` | Attribute `dispatcharr.stream.id` on logs and spans, not a metric dimension. | - |
+| `dispatcharr_stream_programming` | No replacement metric. Programme titles would cause high series churn. | - |
+| `dispatcharr_exporter_port` | Not exported. | - |
+| `dispatcharr_exporter_settings_info` | Not exported. | - |
+| `dispatcharr_speedtest_packet_loss_percent` | Not in the supported speed test schema. | - |
+| `dispatcharr_speedtest_download_latency_ms` | Not in the supported speed test schema. | - |
+| `dispatcharr_speedtest_upload_latency_ms` | Not in the supported speed test schema. | - |
