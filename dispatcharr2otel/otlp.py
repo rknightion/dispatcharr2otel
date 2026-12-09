@@ -446,10 +446,17 @@ def _deadline_connection(
 ) -> HTTPConnection:
     # Dispatcharr exposes the constructors as guarded callables, not classes.
     connection = (
-        HTTPConnection(host, port, timeout, source_address, blocksize=blocksize)
+        HTTPConnection(
+            host, port, timeout=timeout, source_address=source_address, blocksize=blocksize
+        )
         if context is None
         else HTTPSConnection(
-            host, port, timeout, source_address, blocksize=blocksize, context=context
+            host,
+            port,
+            timeout=timeout,
+            source_address=source_address,
+            blocksize=blocksize,
+            context=context,
         )
     )
     remaining = partial(_remaining_timeout, deadline, timeout)
