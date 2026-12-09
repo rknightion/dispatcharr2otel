@@ -31,6 +31,7 @@ from dispatcharr2otel.otlp import (
     OtlpHttpExporter,
     SpanData,
     SpanEventData,
+    _Attempt,
     encode_logs_request,
     encode_metrics_request,
     encode_traces_request,
@@ -554,10 +555,21 @@ def test_export_failure_logging_keys_on_cause_and_skips_retries_and_shutdown(
     assert [record.getMessage() for record in caplog.records] == [
         "OTLP logs export failed: the receiver rejected 1 items"
     ]
-    stopped = Event()
-    stopped.set()
-    assert not exporter.export_traces([_SPAN], stopped)
+    # An attempt abandoned for shutdown has neither status nor reason and is not a failure.
+    exporter._log_outcome("traces", _Attempt())
     assert len(caplog.records) == 1
+    for token in ("first-wrong", "second-wrong"):
+        exporter.update_config(
+            wire_server.config(otlp_headers=f"Authorization=Bearer {token}"), _RESOURCE
+        )
+        wire_server.reply(401)
+        assert not exporter.export_metrics([_GAUGE], StopProbe())
+    assert [record.getMessage() for record in caplog.records[1:]] == [
+        (
+            "OTLP metrics export failed: HTTP 401, the receiver rejected the credentials;"
+            " exports are paused until the OTLP settings change"
+        )
+    ] * 2
 
 
 def test_stop_prevents_send_retry_and_later_chunks(wire_server: WireServer) -> None:

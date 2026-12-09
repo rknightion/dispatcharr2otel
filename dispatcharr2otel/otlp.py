@@ -648,6 +648,8 @@ class OtlpHttpExporter:
         """Replace settings and resource; only a settings change clears auth pause."""
         if config != self._config:
             self._auth_paused = False
+            # New settings deserve a fresh verdict, such as a second wrong credential.
+            self._failure_logged.clear()
             self._opener = None
         if config.otlp_endpoint != self._config.otlp_endpoint:
             self._deferred.clear()
