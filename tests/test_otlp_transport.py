@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import builtins
 import gzip
+import socket
+import ssl
 from collections import deque
 from collections.abc import Iterator
 from contextlib import suppress
@@ -585,6 +587,42 @@ def test_trace_deadline_bounds_trickled_response_headers(wire_server: WireServer
     assert exporter.stats_snapshot().dropped == (ExportDropStats("traces", "timeout", 1),)
     assert [path for path, _, _ in wire_server.received] == ["/otlp/v1/traces"] * 2
     assert stop.waits == []
+
+
+def test_https_trace_deadline_refreshes_timeout_before_verified_handshake(
+    wire_server: WireServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 50.0
+    connect = socket.create_connection
+    handshakes: list[tuple[str, float | None]] = []
+
+    def slow_tcp(*args, **kwargs):
+        nonlocal now
+        sock = connect(*args, **kwargs)
+        now += 0.25  # Simulate time spent opening TCP, without sleeping.
+        return sock
+
+    def wrap_socket(context: ssl.SSLContext, sock: socket.socket, *, server_hostname: str):
+        assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+        handshakes.append((server_hostname, sock.gettimeout()))
+        return sock  # Intercept at the start of the handshake; the loopback peer speaks HTTP.
+
+    monkeypatch.setattr(socket, "create_connection", slow_tcp)
+    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", wrap_socket)
+    monkeypatch.setattr(
+        otlp,
+        "time",
+        SimpleNamespace(monotonic=lambda: now, time_ns=otlp.time.time_ns),
+    )
+    wire_server.endpoint = wire_server.endpoint.replace("http://", "https://", 1)
+    exporter = wire_server.exporter()
+    acks: list[int] = []
+    assert exporter.export_traces(
+        [_SPAN], Event(), deadline_seconds=0.625, max_retries=0, on_chunk_ack=acks.append
+    )
+    assert handshakes == [("localhost", 0.375)]
+    assert [path for path, _, _ in wire_server.received] == ["/otlp/v1/traces"]
+    assert acks == [1]
 
 
 def test_partial_rejections_are_not_acked_or_retried_but_warnings_are_acked(
