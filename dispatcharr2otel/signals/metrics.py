@@ -100,7 +100,7 @@ def collect_metrics(
     def instance(out: MetricBuffer) -> None:
         out.add(
             sem.METRIC_DISPATCHARR_INSTANCE_INFO,
-            "1",
+            "{info}",
             1,
             ((sem.ATTR_SERVICE_VERSION, _dispatcharr.dispatcharr_version()),),
         )

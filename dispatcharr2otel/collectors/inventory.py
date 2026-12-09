@@ -69,7 +69,7 @@ def collect_accounts(out: MetricBuffer, models: Models, config: RuntimeConfig) -
             attrs += ((sem.ATTR_DISPATCHARR_M3U_ACCOUNT_TYPE, account.account_type),)
         if config.include_source_urls and (host := _source_host(account.server_url)):
             attrs += ((sem.ATTR_SERVER_ADDRESS, host),)
-        out.add(sem.METRIC_DISPATCHARR_M3U_ACCOUNT_STATUS, "1", 1, attrs)
+        out.add(sem.METRIC_DISPATCHARR_M3U_ACCOUNT_STATUS, "{status}", 1, attrs)
         out.add(
             sem.METRIC_DISPATCHARR_M3U_ACCOUNT_STREAMS, "{stream}", account.streams.count(), attrs
         )
@@ -145,8 +145,8 @@ def collect_epg(out: MetricBuffer, models: Models) -> None:
             sem.VALUE_DISPATCHARR_EPG_SOURCE_TYPE_SCHEDULES_DIRECT,
         }:
             attrs += ((sem.ATTR_DISPATCHARR_EPG_SOURCE_TYPE, source.source_type),)
-        out.add(sem.METRIC_DISPATCHARR_EPG_SOURCE_STATUS, "1", 1, attrs)
-        out.add(sem.METRIC_DISPATCHARR_EPG_SOURCE_PRIORITY, "1", source.priority, attrs)
+        out.add(sem.METRIC_DISPATCHARR_EPG_SOURCE_STATUS, "{status}", 1, attrs)
+        out.add(sem.METRIC_DISPATCHARR_EPG_SOURCE_PRIORITY, "{priority}", source.priority, attrs)
     for status, count in counts.items():
         out.add(
             sem.METRIC_DISPATCHARR_EPG_SOURCE_COUNT,
@@ -167,7 +167,7 @@ def collect_users(out: MetricBuffer, models: Models, active: Mapping[int, int] |
         attrs: Attributes = ((sem.ATTR_USER_NAME, text(username)),)
         out.add(
             sem.METRIC_DISPATCHARR_USER_INFO,
-            "1",
+            "{info}",
             1,
             (*attrs, (sem.ATTR_USER_ID, str(user_id)), (sem.ATTR_DISPATCHARR_USER_LEVEL, level)),
         )
@@ -193,7 +193,7 @@ def collect_plugins(out: MetricBuffer, models: Models) -> None:
         counts[plugin.enabled] += 1
         out.add(
             sem.METRIC_DISPATCHARR_PLUGIN_INFO,
-            "1",
+            "{info}",
             1,
             (
                 (sem.ATTR_DISPATCHARR_PLUGIN_KEY, text(plugin.key)),

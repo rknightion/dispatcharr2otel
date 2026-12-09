@@ -48,7 +48,7 @@ def collect_packet_slapper(out: MetricBuffer, redis: RedisClient | None) -> None
         out.add(metric, "s", _timestamp(state.get(field)))
     success = state.get("last_attempt_success")
     if isinstance(success, bool) or (type(success) is int and success in (0, 1)):
-        out.add(sem.METRIC_DISPATCHARR_SPEEDTEST_LAST_ATTEMPT_SUCCESS, "1", int(success))
+        out.add(sem.METRIC_DISPATCHARR_SPEEDTEST_LAST_ATTEMPT_SUCCESS, "{success}", int(success))
     result = mapping(state.get("result"))
     for metric, unit, attribute, field, kind, scale in (
         (
@@ -97,7 +97,7 @@ def collect_packet_slapper(out: MetricBuffer, redis: RedisClient | None) -> None
         if (label := text(result.get(field)))
     )
     if attrs:
-        out.add(sem.METRIC_DISPATCHARR_SPEEDTEST_SERVER_INFO, "1", 1, attrs)
+        out.add(sem.METRIC_DISPATCHARR_SPEEDTEST_SERVER_INFO, "{info}", 1, attrs)
 
 
 def _bytes(raw: object) -> int | None:
