@@ -15,5 +15,6 @@ Keep the default `service_name` unless your deployment groups services different
 
 - [Telemetry signals and settings](signals.md)
 - [Generated telemetry reference and migration mapping](reference/telemetry.md)
+- [Example Grafana dashboard](dashboard.md)
 - [Runtime architecture and delivery limits](architecture.md)
 - [Development, Weaver checks and dev validation](development.md)

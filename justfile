@@ -47,6 +47,18 @@ check-plugin:
 package:
     uv run --locked python tools/build_zip.py
 
+# Regenerate the example Grafana dashboard
+[group('gen')]
+gen-dashboard:
+    uv run --locked python tools/build_dashboard.py
+
+# Verify the committed Grafana dashboard matches its generator
+[group('check')]
+check-dashboard:
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; \
+        uv run --locked python tools/build_dashboard.py "$tmp/dispatcharr.json" > /dev/null; \
+        diff -u deploy/grafana/dispatcharr.json "$tmp/dispatcharr.json" || { echo 'Dashboard JSON is stale; run just gen-dashboard.' >&2; exit 1; }
+
 # Install or verify the pinned Weaver CLI
 [group('gen')]
 setup-weaver:
@@ -85,4 +97,4 @@ _render-semconv output:
 
 # Run the full local and CI gate
 [group('check')]
-check: fmt-check lint typecheck test check-plugin
+check: fmt-check lint typecheck test check-plugin check-dashboard
