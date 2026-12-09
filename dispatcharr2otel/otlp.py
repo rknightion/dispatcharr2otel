@@ -594,20 +594,27 @@ def _retry_after_seconds(headers: Message) -> float:
     return max(0.0, when.timestamp() - time.time())
 
 
-def _failure_cause(result: _Attempt) -> str:
-    """Describe a failed attempt by status or reason only, never by endpoint or headers."""
+def _failure_cause(result: _Attempt) -> tuple[str, str] | None:
+    """Return a fixed rate-limit key and a message built only from status, reason and counts.
+
+    None means the attempt was abandoned for shutdown, which is not a failure to report.
+    """
     if result.status in (401, 403):
-        return (
+        return f"http_{result.status}", (
             f"HTTP {result.status}, the receiver rejected the credentials;"
             " exports are paused until the OTLP settings change"
         )
     if result.status == 429:
-        return "HTTP 429, the receiver is rate limiting"
+        return "http_429", "HTTP 429, the receiver is rate limiting"
     if result.rejected:
-        return f"the receiver rejected {result.rejected} items"
+        return "rejected", f"the receiver rejected {result.rejected} items"
     if result.status is not None:
-        return f"HTTP {result.status}"
-    return {"timeout": "timed out", "network": "network error"}.get(result.reason or "", "failed")
+        return f"http_{result.status}", f"HTTP {result.status}"
+    if result.reason == "timeout":
+        return "timeout", "timed out"
+    if result.reason == "network":
+        return "network", "network error"
+    return None
 
 
 def _http_failure(status: int, headers: Message) -> _Attempt:
@@ -635,6 +642,7 @@ class OtlpHttpExporter:
         self._rejected = 0
         self._oversized = 0
         self._failure_logged: dict[tuple[Signal, str], float] = {}
+        self._unrecovered: set[Signal] = set()
 
     def update_config(self, config: RuntimeConfig, resource_attrs: Attributes) -> None:
         """Replace settings and resource; only a settings change clears auth pause."""
@@ -781,23 +789,39 @@ class OtlpHttpExporter:
         key = (signal, reason)
         self._dropped[key] = self._dropped.get(key, 0) + count
 
-    def _log_outcome(self, signal: Signal, result: _Attempt, now: float) -> None:
+    def _log_outcome(self, signal: Signal, result: _Attempt) -> None:
+        """Log an export's final outcome: a warning per signal and cause per window, and one
+        recovery line after each warning, so a flapping receiver stays within the window too."""
         if result.ok:
-            if any(key[0] == signal for key in self._failure_logged):
-                self._failure_logged = {
-                    key: at for key, at in self._failure_logged.items() if key[0] != signal
-                }
+            if signal in self._unrecovered:
+                self._unrecovered.discard(signal)
                 _LOG.info("OTLP %s exports are succeeding again", signal)
             return
-        cause = _failure_cause(result)
-        key = (signal, cause)
-        last = self._failure_logged.get(key)
+        if (cause := _failure_cause(result)) is None:
+            return
+        key, message = cause
+        now = time.monotonic()
+        last = self._failure_logged.get((signal, key))
         if last is not None and now - last < _FAILURE_LOG_INTERVAL:
             return
-        self._failure_logged[key] = now
-        _LOG.warning("OTLP %s export failed: %s", signal, cause)
+        self._failure_logged[(signal, key)] = now
+        self._unrecovered.add(signal)
+        _LOG.warning("OTLP %s export failed: %s", signal, message)
 
     def _send(
+        self,
+        signal: Signal,
+        path: str,
+        payload: bytes,
+        stop_event: StopEvent,
+        deadline: float | None,
+        max_retries: int,
+    ) -> _Attempt:
+        result = self._send_attempts(signal, path, payload, stop_event, deadline, max_retries)
+        self._log_outcome(signal, result)
+        return result
+
+    def _send_attempts(
         self,
         signal: Signal,
         path: str,
@@ -819,7 +843,6 @@ class OtlpHttpExporter:
             if result.ok and deadline is not None and finished >= deadline:
                 result = _Attempt(reason="timeout")
             outcome: Outcome = "success" if result.ok else "failure"
-            self._log_outcome(signal, result, finished)
             key = (signal, outcome)
             previous = self._batches.get(key, (0, 0.0))[0]
             self._batches[key] = (previous + 1, finished - started)

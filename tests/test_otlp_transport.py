@@ -539,6 +539,27 @@ def test_export_failures_are_logged_with_their_cause_once_per_window(
     assert caplog.records[-1].getMessage() == "OTLP traces exports are succeeding again"
 
 
+def test_export_failure_logging_keys_on_cause_and_skips_retries_and_shutdown(
+    wire_server: WireServer, caplog: pytest.LogCaptureFixture
+) -> None:
+    exporter = wire_server.exporter()
+    caplog.set_level(logging.INFO, logger="dispatcharr2otel.otlp")
+    wire_server.reply(503)
+    assert exporter.export_metrics([_GAUGE], StopProbe())
+    assert not caplog.records
+    wire_server.reply(200, _PARTIAL_REJECTION)
+    assert not exporter.export_logs([_LOG], StopProbe())
+    wire_server.reply(200, bytes.fromhex("0a190802121573796e7468657469632d626f64792d63616e617279"))
+    assert not exporter.export_logs([_LOG], StopProbe())
+    assert [record.getMessage() for record in caplog.records] == [
+        "OTLP logs export failed: the receiver rejected 1 items"
+    ]
+    stopped = Event()
+    stopped.set()
+    assert not exporter.export_traces([_SPAN], stopped)
+    assert len(caplog.records) == 1
+
+
 def test_stop_prevents_send_retry_and_later_chunks(wire_server: WireServer) -> None:
     exporter = wire_server.exporter()
     assert not exporter.export_logs([_LOG], StopProbe(stopped=True))
