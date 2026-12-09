@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import logging
 import ssl
 import time
 from collections.abc import Buffer, Callable, Iterable, Iterator, Sequence
@@ -35,6 +36,9 @@ MAX_PROTOBUF_BYTES: Final = 1_000_000
 _MAX_RESPONSE_BYTES: Final = 65_536
 _RETRY_DELAY: Final = 0.5
 _RETRYABLE: Final = frozenset({429, 502, 503, 504})
+# One warning per signal and cause in this window keeps a dead receiver from flooding the log.
+_FAILURE_LOG_INTERVAL: Final = 300.0
+_LOG = logging.getLogger(__name__)
 
 AttrValue = str | int | float | bool
 Attributes = tuple[tuple[str, AttrValue], ...]
@@ -590,6 +594,29 @@ def _retry_after_seconds(headers: Message) -> float:
     return max(0.0, when.timestamp() - time.time())
 
 
+def _failure_cause(result: _Attempt) -> tuple[str, str] | None:
+    """Return a fixed rate-limit key and a message built only from status, reason and counts.
+
+    None means the attempt was abandoned for shutdown, which is not a failure to report.
+    """
+    if result.status in (401, 403):
+        return f"http_{result.status}", (
+            f"HTTP {result.status}, the receiver rejected the credentials;"
+            " exports are paused until the OTLP settings change"
+        )
+    if result.status == 429:
+        return "http_429", "HTTP 429, the receiver is rate limiting"
+    if result.rejected:
+        return "rejected", f"the receiver rejected {result.rejected} items"
+    if result.status is not None:
+        return f"http_{result.status}", f"HTTP {result.status}"
+    if result.reason == "timeout":
+        return "timeout", "timed out"
+    if result.reason == "network":
+        return "network", "network error"
+    return None
+
+
 def _http_failure(status: int, headers: Message) -> _Attempt:
     reason: DropReason = "http_5xx" if status >= 500 else "http_4xx" if status >= 400 else "network"
     return _Attempt(
@@ -614,11 +641,15 @@ class OtlpHttpExporter:
         self._dropped: dict[tuple[Signal, DropReason], int] = {}
         self._rejected = 0
         self._oversized = 0
+        self._failure_logged: dict[tuple[Signal, str], float] = {}
+        self._unrecovered: set[Signal] = set()
 
     def update_config(self, config: RuntimeConfig, resource_attrs: Attributes) -> None:
         """Replace settings and resource; only a settings change clears auth pause."""
         if config != self._config:
             self._auth_paused = False
+            # New settings deserve a fresh verdict, such as a second wrong credential.
+            self._failure_logged.clear()
             self._opener = None
         if config.otlp_endpoint != self._config.otlp_endpoint:
             self._deferred.clear()
@@ -760,7 +791,39 @@ class OtlpHttpExporter:
         key = (signal, reason)
         self._dropped[key] = self._dropped.get(key, 0) + count
 
+    def _log_outcome(self, signal: Signal, result: _Attempt) -> None:
+        """Log an export's final outcome: a warning per signal and cause per window, and one
+        recovery line after each warning, so a flapping receiver stays within the window too."""
+        if result.ok:
+            if signal in self._unrecovered:
+                self._unrecovered.discard(signal)
+                _LOG.info("OTLP %s exports are succeeding again", signal)
+            return
+        if (cause := _failure_cause(result)) is None:
+            return
+        key, message = cause
+        now = time.monotonic()
+        last = self._failure_logged.get((signal, key))
+        if last is not None and now - last < _FAILURE_LOG_INTERVAL:
+            return
+        self._failure_logged[(signal, key)] = now
+        self._unrecovered.add(signal)
+        _LOG.warning("OTLP %s export failed: %s", signal, message)
+
     def _send(
+        self,
+        signal: Signal,
+        path: str,
+        payload: bytes,
+        stop_event: StopEvent,
+        deadline: float | None,
+        max_retries: int,
+    ) -> _Attempt:
+        result = self._send_attempts(signal, path, payload, stop_event, deadline, max_retries)
+        self._log_outcome(signal, result)
+        return result
+
+    def _send_attempts(
         self,
         signal: Signal,
         path: str,

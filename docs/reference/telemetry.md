@@ -69,8 +69,9 @@ counter resets. Stream usage direction is `receive` for ingress and `transmit` f
 | `dispatcharr.speedtest.last_attempt_time` | Gauge | `int` | `s` | None | Unix time of the last speed test attempt. |
 | `dispatcharr.speedtest.last_skip_time` | Gauge | `int` | `s` | None | Unix time of the last skipped speed test. |
 | `dispatcharr.speedtest.last_success_time` | Gauge | `int` | `s` | None | Unix time of the last successful speed test. |
-| `dispatcharr.speedtest.latency` | Gauge | `double` | `s` | `dispatcharr.speedtest.latency.kind` | Idle latency (ping or jitter) from the latest successful speed test. |
-| `dispatcharr.speedtest.server.info` | Gauge | `int` | `{info}` | `dispatcharr.speedtest.isp`, `dispatcharr.speedtest.server.country`, `dispatcharr.speedtest.server.name` | Presence of server and network metadata from the latest successful speed test. |
+| `dispatcharr.speedtest.latency` | Gauge | `double` | `s` | `dispatcharr.speedtest.latency.kind` | Idle, loaded and bufferbloat latency from the latest successful speed test. Loaded and bufferbloat kinds are absent when the speed test does not report them. |
+| `dispatcharr.speedtest.packet_loss` | Gauge | `double` | `1` | None | Fraction of packets lost in the latest successful speed test. Absent when the speed test does not report packet loss. |
+| `dispatcharr.speedtest.server.info` | Gauge | `int` | `{info}` | `dispatcharr.speedtest.bufferbloat.grade`, `dispatcharr.speedtest.isp`, `dispatcharr.speedtest.server.country`, `dispatcharr.speedtest.server.name`, `dispatcharr.speedtest.via_vpn` | Presence of server and network metadata from the latest successful speed test. |
 | `dispatcharr.stream.active` | Gauge | `int` | `{stream}` | `dispatcharr.stream.type` | Number of active proxy streams by type. |
 | `dispatcharr.stream.available` | Gauge | `int` | `{stream}` | `dispatcharr.channel.name`, `dispatcharr.channel.number`, `dispatcharr.m3u.profile.name`, `dispatcharr.stream.type` | Number of available sources for a proxy stream. |
 | `dispatcharr.stream.bitrate` | Gauge | `double` | `bit/s` | `dispatcharr.channel.name`, `dispatcharr.channel.number`, `dispatcharr.m3u.profile.name`, `dispatcharr.stream.bitrate.kind`, `dispatcharr.stream.type` | Measured proxy stream bitrate. |
@@ -202,11 +203,13 @@ resource as event-derived spans; the Celery hooks propagate trace context across
 | `dispatcharr.recording.outcome` | `cancelled`, `failed`, `success` | Outcome reported when a DVR recording ends. |
 | `dispatcharr.session.close_reason` | `channel_stop`, `leader_handoff`, `reconciled_absent` | How a channel session span ended. |
 | `dispatcharr.signal` | `logs`, `metrics`, `traces` | Telemetry signal being exported. |
+| `dispatcharr.speedtest.bufferbloat.grade` | `string` | Bufferbloat grade from A+ to F reported by the speed test. |
 | `dispatcharr.speedtest.direction` | `download`, `upload` | Speed test traffic direction. |
 | `dispatcharr.speedtest.isp` | `string` | ISP display name reported by the speed test. |
-| `dispatcharr.speedtest.latency.kind` | `jitter`, `ping` | Which speed test latency measurement is reported. |
+| `dispatcharr.speedtest.latency.kind` | `bufferbloat`, `download_loaded`, `jitter`, `ping`, `upload_loaded` | Which speed test latency measurement is reported. |
 | `dispatcharr.speedtest.server.country` | `string` | Reported country of the speed test server. |
 | `dispatcharr.speedtest.server.name` | `string` | Display name of the speed test server, not its host address. |
+| `dispatcharr.speedtest.via_vpn` | `boolean` | Whether the speed test left through a VPN interface. |
 | `dispatcharr.stream.bitrate.kind` | `avg`, `current`, `transcode`, `video` | Which bitrate measurement a stream datapoint represents. |
 | `dispatcharr.stream.buffering_speed` | `double` | Buffering speed relative to real time. |
 | `dispatcharr.stream.codec.audio` | `string` | Reported audio codec. |
@@ -230,8 +233,8 @@ a suffix and counters end in `_total`. Other receivers may keep the OTLP name. S
 Sum M3U account counts across status values for the old total. The old active-account total
 is not exported separately from refresh status.
 Speed test bandwidth combines download and upload using `dispatcharr.speedtest.direction`
-and converts Mbps to bit/s. Idle ping and jitter use `dispatcharr.speedtest.latency.kind`
-and convert milliseconds to seconds. Stream transfer uses bytes rather than megabytes.
+and converts Mbps to bit/s. Idle, loaded and bufferbloat latency use `dispatcharr.speedtest.latency.kind`
+and convert milliseconds to seconds. Packet loss is a fraction, not a percentage. Stream transfer uses bytes rather than megabytes.
 Server information retains display name, country and ISP, not the host or location labels.
 
 | Legacy metric | OTLP metric or replacement | Prometheus name |
@@ -273,8 +276,11 @@ Server information retains display name, country and ISP, not the host or locati
 | `dispatcharr_speedtest_last_attempt_timestamp_seconds` | `dispatcharr.speedtest.last_attempt_time` | `dispatcharr_speedtest_last_attempt_time_seconds` |
 | `dispatcharr_speedtest_last_skip_timestamp_seconds` | `dispatcharr.speedtest.last_skip_time` | `dispatcharr_speedtest_last_skip_time_seconds` |
 | `dispatcharr_speedtest_last_success_timestamp_seconds` | `dispatcharr.speedtest.last_success_time` | `dispatcharr_speedtest_last_success_time_seconds` |
+| `dispatcharr_speedtest_download_latency_ms` | `dispatcharr.speedtest.latency` | `dispatcharr_speedtest_latency_seconds` |
 | `dispatcharr_speedtest_jitter_ms` | `dispatcharr.speedtest.latency` | `dispatcharr_speedtest_latency_seconds` |
 | `dispatcharr_speedtest_latency_ms` | `dispatcharr.speedtest.latency` | `dispatcharr_speedtest_latency_seconds` |
+| `dispatcharr_speedtest_upload_latency_ms` | `dispatcharr.speedtest.latency` | `dispatcharr_speedtest_latency_seconds` |
+| `dispatcharr_speedtest_packet_loss_percent` | `dispatcharr.speedtest.packet_loss` | `dispatcharr_speedtest_packet_loss_ratio` |
 | `dispatcharr_speedtest_server_info` | `dispatcharr.speedtest.server.info` | `dispatcharr_speedtest_server_info` |
 | `dispatcharr_active_streams` | `dispatcharr.stream.active` | `dispatcharr_stream_active` |
 | `dispatcharr_stream_available_streams` | `dispatcharr.stream.available` | `dispatcharr_stream_available` |
@@ -303,6 +309,3 @@ Server information retains display name, country and ISP, not the host or locati
 | `dispatcharr_stream_programming` | No replacement metric. Programme titles would cause high series churn. | - |
 | `dispatcharr_exporter_port` | Not exported. | - |
 | `dispatcharr_exporter_settings_info` | Not exported. | - |
-| `dispatcharr_speedtest_packet_loss_percent` | Not in the supported speed test schema. | - |
-| `dispatcharr_speedtest_download_latency_ms` | Not in the supported speed test schema. | - |
-| `dispatcharr_speedtest_upload_latency_ms` | Not in the supported speed test schema. | - |

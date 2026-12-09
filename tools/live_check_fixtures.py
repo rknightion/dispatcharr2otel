@@ -284,6 +284,12 @@ class Redis:
                         "server_name": "Example Server",
                         "server_country": "ZZ",
                         "isp": "Example ISP",
+                        "download_latency_ms": 30,
+                        "upload_latency_ms": 25,
+                        "bufferbloat_ms": 11,
+                        "bufferbloat_grade": "B",
+                        "via_vpn": False,
+                        "packet_loss": 0.5,
                     },
                 }
             ),

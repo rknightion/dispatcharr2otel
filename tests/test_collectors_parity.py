@@ -547,6 +547,11 @@ def test_optional_snapshots_and_exporter_start_times(runtime, caplog):
                 "isp": "Example ISP",
                 "server_host": _SOURCE,
                 "packet_loss": 9,
+                "download_latency_ms": 30,
+                "upload_latency_ms": 25,
+                "bufferbloat_ms": 11,
+                "bufferbloat_grade": "B",
+                "via_vpn": True,
             },
         }
     )
@@ -581,6 +586,20 @@ def test_optional_snapshots_and_exporter_start_times(runtime, caplog):
     ) == [0.003]
     assert _values(
         result, "speedtest.server.info", **{"dispatcharr.speedtest.isp": "Example ISP"}
+    ) == [1]
+    for kind, seconds in (
+        ("download_loaded", 0.03),
+        ("upload_loaded", 0.025),
+        ("bufferbloat", 0.011),
+    ):
+        assert _values(
+            result, "speedtest.latency", **{"dispatcharr.speedtest.latency.kind": kind}
+        ) == [pytest.approx(seconds)]
+    assert _values(result, "speedtest.packet_loss") == [pytest.approx(0.09)]
+    assert _values(
+        result,
+        "speedtest.server.info",
+        **{"dispatcharr.speedtest.bufferbloat.grade": "B", "dispatcharr.speedtest.via_vpn": True},
     ) == [1]
     assert _SOURCE not in repr(result)
     for name, value in (

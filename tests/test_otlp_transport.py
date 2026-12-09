@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import builtins
 import gzip
+import logging
 import socket
 import ssl
 from collections import deque
@@ -30,6 +31,7 @@ from dispatcharr2otel.otlp import (
     OtlpHttpExporter,
     SpanData,
     SpanEventData,
+    _Attempt,
     encode_logs_request,
     encode_metrics_request,
     encode_traces_request,
@@ -501,6 +503,73 @@ def test_auth_pause_spans_signals_until_settings_change(
     assert exporter.export_logs([_LOG], stop)
     assert not exporter.stats_snapshot().auth_paused
     assert wire_server.received[-1][1]["authorization"] == "Bearer replacement-canary"
+
+
+def test_export_failures_are_logged_with_their_cause_once_per_window(
+    wire_server: WireServer, caplog: pytest.LogCaptureFixture
+) -> None:
+    exporter = OtlpHttpExporter(
+        wire_server.config(otlp_headers="Authorization=Bearer log-canary"), _RESOURCE
+    )
+    stop = StopProbe()
+    caplog.set_level(logging.INFO, logger="dispatcharr2otel.otlp")
+    wire_server.reply(500)
+    wire_server.reply(500)
+    assert not exporter.export_metrics([_GAUGE], stop)
+    assert not exporter.export_metrics([_GAUGE], stop)
+    wire_server.reply(429, **{"Retry-After": "60"})
+    assert not exporter.export_logs([_LOG], stop)
+    assert exporter.export_traces([_SPAN], stop)
+    wire_server.reply(401)
+    assert not exporter.export_traces([_SPAN], stop)
+    messages = [(record.levelno, record.getMessage()) for record in caplog.records]
+    assert messages == [
+        (logging.WARNING, "OTLP metrics export failed: HTTP 500"),
+        (logging.WARNING, "OTLP logs export failed: HTTP 429, the receiver is rate limiting"),
+        (
+            logging.WARNING,
+            (
+                "OTLP traces export failed: HTTP 401, the receiver rejected the credentials;"
+                " exports are paused until the OTLP settings change"
+            ),
+        ),
+    ]
+    assert "log-canary" not in caplog.text and wire_server.endpoint not in caplog.text
+    exporter.update_config(wire_server.config(otlp_headers="Authorization=Bearer new"), _RESOURCE)
+    assert exporter.export_traces([_SPAN], stop)
+    assert caplog.records[-1].getMessage() == "OTLP traces exports are succeeding again"
+
+
+def test_export_failure_logging_keys_on_cause_and_skips_retries_and_shutdown(
+    wire_server: WireServer, caplog: pytest.LogCaptureFixture
+) -> None:
+    exporter = wire_server.exporter()
+    caplog.set_level(logging.INFO, logger="dispatcharr2otel.otlp")
+    wire_server.reply(503)
+    assert exporter.export_metrics([_GAUGE], StopProbe())
+    assert not caplog.records
+    wire_server.reply(200, _PARTIAL_REJECTION)
+    assert not exporter.export_logs([_LOG], StopProbe())
+    wire_server.reply(200, bytes.fromhex("0a190802121573796e7468657469632d626f64792d63616e617279"))
+    assert not exporter.export_logs([_LOG], StopProbe())
+    assert [record.getMessage() for record in caplog.records] == [
+        "OTLP logs export failed: the receiver rejected 1 items"
+    ]
+    # An attempt abandoned for shutdown has neither status nor reason and is not a failure.
+    exporter._log_outcome("traces", _Attempt())
+    assert len(caplog.records) == 1
+    for token in ("first-wrong", "second-wrong"):
+        exporter.update_config(
+            wire_server.config(otlp_headers=f"Authorization=Bearer {token}"), _RESOURCE
+        )
+        wire_server.reply(401)
+        assert not exporter.export_metrics([_GAUGE], StopProbe())
+    assert [record.getMessage() for record in caplog.records[1:]] == [
+        (
+            "OTLP metrics export failed: HTTP 401, the receiver rejected the credentials;"
+            " exports are paused until the OTLP settings change"
+        )
+    ] * 2
 
 
 def test_stop_prevents_send_retry_and_later_chunks(wire_server: WireServer) -> None:

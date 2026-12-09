@@ -451,11 +451,23 @@ metrics:
     instrument: gauge
     unit: s
     stability: development
-    brief: Idle latency (ping or jitter) from the latest successful speed test.
+    brief: Idle, loaded and bufferbloat latency from the latest successful speed test.
+    note: Loaded and bufferbloat kinds are absent when the speed test does not report them.
     attributes: [{ref: dispatcharr.speedtest.latency.kind, requirement_level: required}]
     annotations:
       value_type: double
-      legacy_metrics: [dispatcharr_speedtest_latency_ms, dispatcharr_speedtest_jitter_ms]
+      legacy_metrics:
+        - dispatcharr_speedtest_latency_ms
+        - dispatcharr_speedtest_jitter_ms
+        - dispatcharr_speedtest_download_latency_ms
+        - dispatcharr_speedtest_upload_latency_ms
+  - name: dispatcharr.speedtest.packet_loss
+    instrument: gauge
+    unit: '1'
+    stability: development
+    brief: Fraction of packets lost in the latest successful speed test.
+    note: Absent when the speed test does not report packet loss.
+    annotations: {value_type: double, legacy_metrics: [dispatcharr_speedtest_packet_loss_percent]}
   - name: dispatcharr.speedtest.server.info
     instrument: gauge
     unit: '{info}'
@@ -465,6 +477,8 @@ metrics:
       - ref: dispatcharr.speedtest.server.name
       - ref: dispatcharr.speedtest.server.country
       - ref: dispatcharr.speedtest.isp
+      - ref: dispatcharr.speedtest.bufferbloat.grade
+      - ref: dispatcharr.speedtest.via_vpn
     annotations: {value_type: int, legacy_metrics: [dispatcharr_speedtest_server_info]}
   - name: dispatcharr.usage.transfer
     instrument: counter
