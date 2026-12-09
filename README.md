@@ -10,7 +10,7 @@ On-demand profiling is deferred to v0.2.0. There is no profiling action in v0.1.
 
 ## Get started
 
-Install the plugin ZIP, review the requested capabilities and set the OTLP/HTTP base endpoint. See the [setup guide](docs/index.md) and the generated [telemetry reference and exporter migration mapping](docs/reference/telemetry.md).
+Install the plugin ZIP, review the requested capabilities and set the OTLP/HTTP base endpoint. See the [setup guide](docs/index.md) and the generated [telemetry reference and exporter migration mapping](docs/reference/telemetry.md). An example [Grafana dashboard](docs/dashboard.md) covers every signal.
 
 For development, see the [development guide](docs/development.md). `just check-semconv` checks the registry and generated files, then sends real protobuf from synthetic Dispatcharr sources to the pinned Weaver receiver.
 

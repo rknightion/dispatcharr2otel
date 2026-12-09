@@ -30,6 +30,9 @@ Home = [
 "Telemetry Reference" = "reference/telemetry.md"
 
 [[site.nav]]
+"Grafana Dashboard" = "dashboard.md"
+
+[[site.nav]]
 Architecture = "architecture.md"
 
 [[site.nav]]
