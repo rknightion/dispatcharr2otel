@@ -429,13 +429,13 @@ def main() -> int:
                 )
             cleanup.callback(_reap, process)
             _ready(process, admin)
-            for signal, body in payloads.items():
+            for signal_name, body in payloads.items():
                 if (
                     not body
-                    or not sent[{"metrics": "metric", "logs": "log", "traces": "span"}[signal]]
+                    or not sent[{"metrics": "metric", "logs": "log", "traces": "span"}[signal_name]]
                 ):
-                    raise CheckError(f"Missing synthetic {signal} payload")
-                _http(otlp, f"/v1/{signal}", body)
+                    raise CheckError(f"Missing synthetic {signal_name} payload")
+                _http(otlp, f"/v1/{signal_name}", body)
             _http(admin, "/stop", b"")
             report = json.loads(_http(admin, "/report"))
             _http(admin, "/shutdown", b"")
