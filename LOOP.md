@@ -14,9 +14,7 @@ Tracker model: `~/repos/agent-docs/docs/github-tracker.md` (maintainers only).
 
 ## Queue
 
-- The queue is open issues labelled `ready` (`gh issue list --state open --label ready`).
 - A charter selects among ready issues by kind, area, and priority (`p1` to `p3`). Never queue a `needs-owner` or `needs-triage` issue, or the Renovate Dependency Dashboard.
-- Only the root writes issues and labels, using `gh`; a lane returns the status and AC ticks it wants.
 - A queue row names the issue as `#N`.
 
 ## Credentials
