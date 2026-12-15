@@ -50,10 +50,10 @@ jobs:
           persist-credentials: false
 
       - name: Set up uv
-        uses: rknightion/.github/.github/actions/setup-uv@53760ecd3433ecc0b62a6fb88bb7eaf23635897c # v1.50.1
+        uses: rknightion/.github/.github/actions/setup-uv@bc994900bb6491b97b8b2549280077b81e099bd3 # v1.50.2
 
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@53760ecd3433ecc0b62a6fb88bb7eaf23635897c # v1.50.1
+        uses: rknightion/.github/.github/actions/setup-just@bc994900bb6491b97b8b2549280077b81e099bd3 # v1.50.2
 
       - name: Sync (locked)
         run: just setup
@@ -75,7 +75,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up uv
-        uses: rknightion/.github/.github/actions/setup-uv@53760ecd3433ecc0b62a6fb88bb7eaf23635897c # v1.50.1
+        uses: rknightion/.github/.github/actions/setup-uv@bc994900bb6491b97b8b2549280077b81e099bd3 # v1.50.2
 
       - name: Sync Python 3.13 runtime environment
         run: uv sync --locked --python 3.13
@@ -99,7 +99,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@53760ecd3433ecc0b62a6fb88bb7eaf23635897c # v1.50.1
+        uses: rknightion/.github/.github/actions/setup-just@bc994900bb6491b97b8b2549280077b81e099bd3 # v1.50.2
 
       - name: Cache Weaver CLI
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
