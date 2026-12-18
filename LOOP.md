@@ -12,6 +12,16 @@ Public repository: no private hostnames, IPTV provider URLs, tokens, email addre
 
 Tracker model: `~/repos/agent-docs/docs/github-tracker.md` (maintainers only).
 
+## Focused proof
+
+Dispatch once for the pushed test-only comparator and once for the fix, with the same
+selector. `run_pattern` takes a pytest `-k` expression. Check that the comparator
+failed for the expected reason and the fix passed.
+
+```sh
+gh workflow run red-proof.yml -f ref="$sha" -f package=tests/test_identity.py -f run_pattern=test_identity_modes_and_static_mapping
+```
+
 ## Queue
 
 - A charter selects among ready issues by kind, area, and priority (`p1` to `p3`). Never queue a `needs-owner` or `needs-triage` issue, or the Renovate Dependency Dashboard.
