@@ -37,7 +37,7 @@ def test_identity_modes_and_static_mapping():
     assert base == {
         "dispatcharr.stream.type": "live",
         "dispatcharr.channel.number": 12.5,
-        "dispatcharr.client.device": "Example TV",
+        "dispatcharr.client.device": "red-proof-sentinel",
         "user_agent.name": "Jellyfin",
     }
     assert numeric == {**base, "client.address": "2001:db8::8"}
