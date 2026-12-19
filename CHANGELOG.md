@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/rknightion/dispatcharr2otel/compare/v0.1.0...v0.1.1) (2026-12-18)
+
+
+### Documentation
+
+* keep project-specific checks and remove repeated instructions ([#68](https://github.com/rknightion/dispatcharr2otel/issues/68)) ([7d4b81e](https://github.com/rknightion/dispatcharr2otel/commit/7d4b81e3fc3177556208f0c4989048dc0e699c21))
+
 ## [0.1.0](https://github.com/rknightion/dispatcharr2otel/compare/v0.1.0...v0.1.0) (2026-12-09)
 
 
