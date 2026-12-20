@@ -1,6 +1,6 @@
 # Telemetry signals
 
-The plugin exports three signals using OTLP/HTTP binary protobuf. The [generated telemetry reference](reference/telemetry.md) defines the names, units, attributes and migration from `dispatcharr_exporter` v3.4.0. Profiling is not a v0.1.0 signal; the on-demand action is deferred to v0.2.0.
+The plugin exports three signals using OTLP/HTTP binary protobuf. The [generated telemetry reference](reference/telemetry.md) defines the names, units, attributes and migration from `dispatcharr_exporter` v3.4.0. Profiling is not exported; the on-demand action is deferred to v0.2.0.
 
 ## Metrics
 

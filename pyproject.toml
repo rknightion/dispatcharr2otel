@@ -1,7 +1,7 @@
 [project]
 name = "dispatcharr2otel"
 version = "0.1.0"
-description = "OpenTelemetry plugin for Dispatcharr: exports OTLP metrics, logs, traces, and on-demand diagnostic profiles."
+description = "OpenTelemetry plugin for Dispatcharr: exports OTLP metrics, logs, and traces."
 readme = "README.md"
 requires-python = ">=3.13"
 license = "MIT"
