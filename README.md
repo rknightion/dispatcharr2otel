@@ -8,7 +8,7 @@
 
 OpenTelemetry plugin (`manifest_version: 2`) for [Dispatcharr](https://github.com/Dispatcharr/Dispatcharr) IPTV and stream management (v0.34.0 or newer). It pushes metrics, logs and traces to an OTLP/HTTP receiver as binary protobuf with gzip enabled by default. The packaged ZIP runs on Dispatcharr's Python 3.13 runtime with zero external Python dependencies and no listening port to expose.
 
-Unlike pull-based Prometheus exporters such as `dispatcharr_exporter`, dispatcharr2otel runs inside Dispatcharr's elected leader service and exports all three signals to OpenTelemetry Collector, Grafana Alloy, Grafana Cloud, or Prometheus, Loki and Tempo. It does not run a Prometheus `/metrics` endpoint or use OTLP/gRPC. On-demand profiling is deferred to v0.2.0; there is no profiling action in v0.1.0.
+Unlike pull-based Prometheus exporters such as `dispatcharr_exporter`, dispatcharr2otel runs inside Dispatcharr's elected leader service and exports all three signals to OpenTelemetry Collector, Grafana Alloy, Grafana Cloud, or Prometheus, Loki and Tempo. It does not run a Prometheus `/metrics` endpoint or use OTLP/gRPC. On-demand profiling is deferred to v0.2.0; no profiling action is exposed.
 
 ![Grafana overview dashboard showing Dispatcharr plugin health, active streams and clients, provider slot usage, stream bitrate and SystemEvents](docs/images/dashboard-overview.png)
 

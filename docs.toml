@@ -4,7 +4,7 @@
 
 [site]
 name = "dispatcharr2otel"
-description = "OpenTelemetry plugin for Dispatcharr: exports OTLP metrics, logs, traces, and on-demand diagnostic profiles."
+description = "OpenTelemetry plugin for Dispatcharr: exports OTLP metrics, logs, and traces."
 author = "Rob Knight"
 keywords = [
     "dispatcharr",
@@ -14,7 +14,6 @@ keywords = [
     "metrics",
     "logs",
     "traces",
-    "profiles",
     "iptv",
 ]
 
@@ -50,4 +49,3 @@ OTLP = "otlp"
 Metrics = "metrics"
 Logs = "logs"
 Traces = "traces"
-Profiles = "profiles"
