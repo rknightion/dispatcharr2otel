@@ -113,10 +113,10 @@ spans:
     brief: DVR recording end reported by a SystemEvent.
     attributes: [{ref_group: dispatcharr.event.recording.end}]
   - type: dispatcharr.django.request
+    annotations: {advisory: {opt_in: true}}
     kind: server
     name: {templates: [dispatcharr.django.request]}
     stability: development
-    requirement_level: opt_in
     brief: HTTP request observed by the optional Django lifecycle hooks.
     note: Record the scrubbed path without query strings, not a guessed route or status code.
     attributes:
@@ -124,10 +124,10 @@ spans:
       - ref: url.path
       - ref: error.type
   - type: dispatcharr.celery.publish
+    annotations: {advisory: {opt_in: true}}
     kind: producer
     name: {templates: [dispatcharr.celery.publish]}
     stability: development
-    requirement_level: opt_in
     brief: Task publication observed by the optional Celery hooks.
     note: Propagates W3C trace context in task headers.
     attributes:
@@ -137,10 +137,10 @@ spans:
         examples: [send]
         note: The operation is send.
   - type: dispatcharr.celery.process
+    annotations: {advisory: {opt_in: true}}
     kind: consumer
     name: {templates: [dispatcharr.celery.process]}
     stability: development
-    requirement_level: opt_in
     brief: Task execution observed by the optional Celery hooks.
     note: Continues the W3C trace context from task headers when available.
     attributes:

@@ -3,8 +3,11 @@
 > Generated from the Weaver registry by `just gen-semconv`. Edit the registry or the template, not this page.
 
 This is the target telemetry schema, not a list of signals enabled by default. The schema URL
-is `https://github.com/rknightion/dispatcharr2otel/schemas/<plugin version>`. Standard attributes come from
+is `https://github.com/rknightion/dispatcharr2otel/schemas/<plugin version>`. Standard attributes and the `otel.sdk.exporter`
+metrics come from
 [OpenTelemetry Semantic Conventions](https://opentelemetry.io/schemas/1.45.0).
+The `io.m7kni.exporter` metrics come from the
+[shared exporter names](https://github.com/rknightion/.github/tree/main/telemetry/registry).
 
 
 ## Resource identity
@@ -29,7 +32,8 @@ per-client identity dimensions. Account `server.address` is the host only when s
 visibility is enabled.
 
 `Gauge` values describe the current sample and can fall, including when an active stream or
-client connection closes. The plugin's cumulative monotonic sums start at leader acquisition.
+client connection closes. The plugin's cumulative monotonic sums and histograms start at leader
+acquisition.
 External stream usage counters leave the start time unset so leader changes do not look like
 counter resets. Stream usage direction is `receive` for ingress and `transmit` for egress.
 
@@ -56,10 +60,7 @@ counter resets. Stream usage direction is `receive` for ingress and `transmit` f
 | `dispatcharr.m3u.profile.connections.limit` | Gauge | `int` | `{connection}` | `dispatcharr.m3u.account.name`, `dispatcharr.m3u.profile.name` | Configured connection limit for an M3U profile. |
 | `dispatcharr.m3u.profile.connections.utilization` | Gauge | `double` | `1` | `dispatcharr.m3u.account.name`, `dispatcharr.m3u.profile.name` | Fraction of an M3U profile's connection limit in use. |
 | `dispatcharr.m3u.profile.expiry` | Gauge | `double` | `d` | `dispatcharr.m3u.account.name`, `dispatcharr.m3u.profile.name` | Days remaining until the M3U profile expires. |
-| `dispatcharr.otel.collection.duration` | Gauge | `double` | `s` | `dispatcharr.collector.name` | Elapsed time of the latest collection per collector. |
-| `dispatcharr.otel.export.batches` | Monotonic Sum (cumulative) | `int` | `{batch}` | `dispatcharr.export.outcome`, `dispatcharr.signal` | Number of export batches by signal and outcome. Cumulative monotonic Sum with the current leader's start time. |
-| `dispatcharr.otel.export.dropped` | Monotonic Sum (cumulative) | `int` | `{item}` | `dispatcharr.drop.reason`, `dispatcharr.signal` | Number of dropped telemetry items by signal and reason. Cumulative monotonic Sum with the current leader's start time. |
-| `dispatcharr.otel.export.duration` | Gauge | `double` | `s` | `dispatcharr.export.outcome`, `dispatcharr.signal` | Elapsed time of the latest export attempt by signal and outcome. |
+| `dispatcharr.otel.export.dropped` | Monotonic Sum (cumulative) | `int` | `{item}` | `dispatcharr.drop.reason`, `dispatcharr.signal` | Number of saturated drains of the in-process trace bridge, which lost spans. Cumulative monotonic Sum with the current leader's start time. Items that fail to export are counted by the otel.sdk.exporter metrics. |
 | `dispatcharr.plugin.count` | Gauge | `int` | `{plugin}` | `dispatcharr.plugin.enabled` | Number of installed plugins by enabled state. |
 | `dispatcharr.plugin.info` | Gauge | `int` | `{info}` | `dispatcharr.plugin.enabled`, `dispatcharr.plugin.key`, `dispatcharr.plugin.version` | Presence of an installed plugin and its version and enabled state. |
 | `dispatcharr.plugin.repo.count` | Gauge | `int` | `{repo}` | None | Number of configured plugin repositories. |
@@ -91,6 +92,13 @@ counter resets. Stream usage direction is `receive` for ingress and `transmit` f
 | `dispatcharr.user.info` | Gauge | `int` | `{info}` | `dispatcharr.user.level`, `user.id`, `user.name` | Presence of the user and their account level. |
 | `dispatcharr.user.joined_time` | Gauge | `int` | `s` | `user.name` | Unix time at which the user joined. |
 | `dispatcharr.user.stream_limit` | Gauge | `int` | `{stream}` | `user.name` | Configured stream limit for the user. |
+| `io.m7kni.exporter.collector.duration` | Histogram (cumulative) | `double` | `s` | `error.type`, `io.m7kni.exporter.collector.name` | Time one collection took, whether it succeeded or failed. The count of this histogram is the number of collections. The points that carry error.type are the failed ones. |
+| `io.m7kni.exporter.collector.errors` | Monotonic Sum (cumulative) | `int` | `{error}` | `error.type`, `io.m7kni.exporter.collector.name` | Errors a collector met, including those that did not fail the whole collection. A failed collection adds at least one. An error that a retry cleared adds none. Do not read this as the number of failed collections, which the duration metric gives. |
+| `io.m7kni.exporter.collector.last_success.timestamp` | Gauge | `double` | `s` | `io.m7kni.exporter.collector.name` | Unix time at which the collector last finished a collection without failing. Report nothing until the first success, so that a missing series means never. A collection that finds no new data is a success. |
+| `otel.sdk.exporter.log.exported` | Monotonic Sum (cumulative) | `int` | `{log_record}` | `error.type`, `otel.component.name`, `otel.component.type`, `server.address`, `server.port` | The number of log records for which the export has finished, either successful or failed. |
+| `otel.sdk.exporter.metric_data_point.exported` | Monotonic Sum (cumulative) | `int` | `{data_point}` | `error.type`, `otel.component.name`, `otel.component.type`, `server.address`, `server.port` | The number of metric data points for which the export has finished, either successful or failed. |
+| `otel.sdk.exporter.operation.duration` | Histogram (cumulative) | `double` | `s` | `error.type`, `http.response.status_code`, `otel.component.name`, `otel.component.type`, `rpc.status_code`, `server.address`, `server.port` | The duration of exporting a batch of telemetry records. |
+| `otel.sdk.exporter.span.exported` | Monotonic Sum (cumulative) | `int` | `{span}` | `error.type`, `otel.component.name`, `otel.component.type`, `server.address`, `server.port` | The number of spans for which the export has finished, either successful or failed. |
 
 ## Logs
 
@@ -170,8 +178,7 @@ resource as event-derived spans; the Celery hooks propagate trace context across
 | `dispatcharr.client.bytes_sent` | `int` | Total bytes sent to the client before disconnection. |
 | `dispatcharr.client.device` | `string` | Device identity as resolved by the configured client identity policy. |
 | `dispatcharr.client.id` | `string` | Proxy client session identifier. Do not use in metrics except when full client identity is explicitly enabled. |
-| `dispatcharr.collector.name` | `string` | Name of the metrics collector that ran. |
-| `dispatcharr.drop.reason` | `http_4xx`, `http_5xx`, `network`, `redis_overflow`, `timeout` | Why a telemetry item was dropped. |
+| `dispatcharr.drop.reason` | `redis_overflow` | Why a telemetry item was dropped. |
 | `dispatcharr.epg.channels.unmapped` | `int` | Number of unmapped channels seen during a guide refresh. |
 | `dispatcharr.epg.programmes` | `int` | Number of programme entries processed by a guide refresh. |
 | `dispatcharr.epg.programmes.skipped` | `int` | Number of programme entries skipped by a guide refresh. |
@@ -181,7 +188,6 @@ resource as event-derived spans; the Celery hooks propagate trace context across
 | `dispatcharr.event.channels` | `int` | Channel count reported in a refresh or download event. |
 | `dispatcharr.event.duration` | `double` | Duration reported in the system event details, in seconds. |
 | `dispatcharr.event.reason` | `string` | Scrubbed reason reported for a system event. |
-| `dispatcharr.export.outcome` | `failure`, `success` | Whether the export batch succeeded. |
 | `dispatcharr.log.source` | `string` | Logger name parsed from the unified container log. |
 | `dispatcharr.m3u.account.name` | `string` | Configured display name of the M3U account. |
 | `dispatcharr.m3u.account.status` | `disabled`, `error`, `fetching`, `idle`, `parsing`, `pending_setup`, `success` | M3U account refresh status. |
@@ -223,6 +229,28 @@ resource as event-derived spans; the Celery hooks propagate trace context across
 | `dispatcharr.usage.period` | `hour`, `month`, `today`, `week` | Sampling period for a stream usage datapoint. |
 | `dispatcharr.user.level` | `int` | Dispatcharr user account level. |
 | `dispatcharr.vod.content.uuid` | `string` | VOD content UUID. |
+
+## Migrating to the shared exporter names
+
+These names changed in one release, with no period with both. A collector has no last success
+series until it first succeeds. Delivery metrics carry `otel.component.type` and
+`otel.component.name` in place of `dispatcharr.signal`, and `error.type` on failures in place of
+`dispatcharr.export.outcome` and `dispatcharr.drop.reason`.
+
+| Old OTLP name | New OTLP name | Old Prometheus name | New Prometheus name |
+| --- | --- | --- | --- |
+| `dispatcharr.otel.collection.duration` (gauge) | `io.m7kni.exporter.collector.duration` (histogram) | `dispatcharr_otel_collection_duration_seconds` | `io_m7kni_exporter_collector_duration_seconds` |
+| Attribute `dispatcharr.collector.name` | `io.m7kni.exporter.collector.name` | `dispatcharr_collector_name` | `io_m7kni_exporter_collector_name` |
+| None | `io.m7kni.exporter.collector.last_success.timestamp` | None | `io_m7kni_exporter_collector_last_success_timestamp_seconds` |
+| None | `io.m7kni.exporter.collector.errors` | None | `io_m7kni_exporter_collector_errors_total` |
+| `dispatcharr.otel.export.duration` (gauge) | `otel.sdk.exporter.operation.duration` (histogram) | `dispatcharr_otel_export_duration_seconds` | `otel_sdk_exporter_operation_duration_seconds` |
+| `dispatcharr.otel.export.batches` | Count of `otel.sdk.exporter.operation.duration` | `dispatcharr_otel_export_batches_total` | `otel_sdk_exporter_operation_duration_seconds_count` |
+| `dispatcharr.otel.export.dropped` (metrics) | `otel.sdk.exporter.metric_data_point.exported` with `error.type` | `dispatcharr_otel_export_dropped_total` | `otel_sdk_exporter_metric_data_point_exported_total` |
+| `dispatcharr.otel.export.dropped` (logs) | `otel.sdk.exporter.log.exported` with `error.type` | `dispatcharr_otel_export_dropped_total` | `otel_sdk_exporter_log_exported_total` |
+| `dispatcharr.otel.export.dropped` (traces) | `otel.sdk.exporter.span.exported` with `error.type` | `dispatcharr_otel_export_dropped_total` | `otel_sdk_exporter_span_exported_total` |
+
+`dispatcharr.otel.export.dropped` remains only for saturated drains of the in-process trace bridge
+(`dispatcharr.drop.reason=redis_overflow`).
 
 ## Migrating from `dispatcharr_exporter` v3.4.0
 

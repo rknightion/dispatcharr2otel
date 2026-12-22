@@ -21,14 +21,12 @@ _PERIODS = (
 )
 
 
-def _snapshot(redis: RedisClient | None, key: str) -> Mapping[str, Any]:
-    if redis is None:
-        return {}
+def _snapshot(redis: RedisClient, key: str) -> Mapping[str, Any]:
+    raw = redis.get(key)  # A Redis failure is a failed collection, which the caller counts.
     try:
-        raw = redis.get(key)
         if isinstance(raw, (str, bytes)) and 0 < len(raw) <= 65_536:
             return mapping(json.loads(raw))
-    except Exception:  # noqa: BLE001 - producer/Redis errors must not log private payloads.
+    except Exception:  # noqa: BLE001 - producer errors must not log private payloads.
         return {}
     return {}
 
@@ -38,7 +36,7 @@ def _timestamp(raw: object) -> int | None:
     return integer(int(value)) if value is not None and value >= 0 else None
 
 
-def collect_packet_slapper(out: MetricBuffer, redis: RedisClient | None) -> None:
+def collect_packet_slapper(out: MetricBuffer, redis: RedisClient) -> None:
     state = _snapshot(redis, _PACKET_KEY)
     for field, metric in (
         ("last_attempt_timestamp_seconds", sem.METRIC_DISPATCHARR_SPEEDTEST_LAST_ATTEMPT_TIME),
@@ -143,7 +141,7 @@ def _usage_entries(raw: object, field: str) -> list[tuple[str, int]] | None:
     return entries
 
 
-def collect_stream_usage(out: MetricBuffer, redis: RedisClient | None) -> None:
+def collect_stream_usage(out: MetricBuffer, redis: RedisClient) -> None:
     state = _snapshot(redis, _USAGE_KEY)
     version = state.get("v")
     timestamp = _timestamp(state.get("last_poll"))

@@ -237,6 +237,22 @@ def test_state_replaces_atomically_and_keeps_identity(
     assert list(tmp_path.iterdir()) == [state_path]
 
 
+def test_state_written_by_the_previous_release_survives_an_upgrade(tmp_path: Path) -> None:
+    # The snapshot as dispatcharr2otel wrote it before the shared exporter names.
+    saved = (
+        '{"instance_id":"00000000-0000-4000-8000-000000000003","log_inode":90,'
+        '"log_offset":123,"last_system_event_id":42,"schema_version":1}'
+    )
+    (tmp_path / "state.json").write_text(saved, encoding="utf-8")
+    state = StateStore({"data_dir": tmp_path}).load()
+    assert (state.instance_id, state.log_inode, state.log_offset, state.last_system_event_id) == (
+        "00000000-0000-4000-8000-000000000003",
+        90,
+        123,
+        42,
+    )
+
+
 def test_failed_replace_keeps_previous_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

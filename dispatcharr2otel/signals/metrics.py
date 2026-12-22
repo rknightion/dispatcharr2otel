@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
-from dataclasses import replace
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
 
 from .. import _dispatcharr
 from .. import _semconv as sem
@@ -13,41 +13,162 @@ from .._dispatcharr import Models
 from ..collectors import MetricBuffer, integrations, inventory, proxy
 from ..config import RuntimeConfig
 from ..identity import ClientIdentityResolver
-from ..otlp import ExporterStats, MetricSeries, StopEvent
+from ..otlp import (
+    Attributes,
+    ExporterStats,
+    MetricDataPoint,
+    MetricSeries,
+    Signal,
+    StopEvent,
+    observe_duration,
+)
 
 _LOG = logging.getLogger(__name__)
 
+# The exporter type and item metric that OpenTelemetry names for each signal.
+_EXPORTERS: dict[Signal, tuple[str, str, str]] = {
+    "metrics": (
+        sem.VALUE_OTEL_COMPONENT_TYPE_OTLP_HTTP_METRIC_EXPORTER,
+        sem.METRIC_OTEL_SDK_EXPORTER_METRIC_DATA_POINT_EXPORTED,
+        "{data_point}",
+    ),
+    "logs": (
+        sem.VALUE_OTEL_COMPONENT_TYPE_OTLP_HTTP_LOG_EXPORTER,
+        sem.METRIC_OTEL_SDK_EXPORTER_LOG_EXPORTED,
+        "{log_record}",
+    ),
+    "traces": (
+        sem.VALUE_OTEL_COMPONENT_TYPE_OTLP_HTTP_SPAN_EXPORTER,
+        sem.METRIC_OTEL_SDK_EXPORTER_SPAN_EXPORTED,
+        "{span}",
+    ),
+}
 
-def _export_stats(out: MetricBuffer, stats: ExporterStats) -> None:
-    for batch in stats.batches:
-        attrs = (
-            (sem.ATTR_DISPATCHARR_SIGNAL, batch.signal),
-            (sem.ATTR_DISPATCHARR_EXPORT_OUTCOME, batch.outcome),
-        )
+
+@dataclass
+class CollectorStats:
+    """What each collector has done since this leader generation started. Not persisted."""
+
+    start_time_unix_nano: int = field(default_factory=time.time_ns)
+    durations: dict[tuple[str, str], tuple[tuple[int, ...], float]] = field(default_factory=dict)
+    errors: dict[tuple[str, str], int] = field(default_factory=dict)
+    # A collector is absent until it first succeeds, never zero.
+    last_success: dict[str, float] = field(default_factory=dict)
+
+    def error(self, name: str, exc: Exception) -> str:
+        """Count one error and return its bounded type, never the exception's message."""
+        key = name, type(exc).__qualname__
+        self.errors[key] = self.errors.get(key, 0) + 1
+        return key[1]
+
+
+def _histogram(
+    name: str,
+    now: int,
+    start: int,
+    points: Sequence[tuple[Attributes, tuple[tuple[int, ...], float]]],
+) -> MetricSeries:
+    return MetricSeries(
+        name,
+        "",
+        "s",
+        "histogram",
+        tuple(
+            MetricDataPoint(tuple(sorted(attrs)), now, total, start, counts)
+            for attrs, (counts, total) in points
+        ),
+    )
+
+
+def _error_type(value: str) -> Attributes:
+    return ((sem.ATTR_ERROR_TYPE, value),) if value else ()
+
+
+def _collector_stats(out: MetricBuffer, stats: CollectorStats) -> list[MetricSeries]:
+    for name, finished in stats.last_success.items():
         out.add(
-            sem.METRIC_DISPATCHARR_OTEL_EXPORT_DURATION, "s", batch.latest_duration_seconds, attrs
+            sem.METRIC_IO_M7KNI_EXPORTER_COLLECTOR_LAST_SUCCESS_TIMESTAMP,
+            "s",
+            finished,
+            ((sem.ATTR_IO_M7KNI_EXPORTER_COLLECTOR_NAME, name),),
         )
+    for (name, error_type), count in stats.errors.items():
         out.add(
-            sem.METRIC_DISPATCHARR_OTEL_EXPORT_BATCHES,
-            "{batch}",
-            batch.count,
-            attrs,
+            sem.METRIC_IO_M7KNI_EXPORTER_COLLECTOR_ERRORS,
+            "{error}",
+            count,
+            ((sem.ATTR_IO_M7KNI_EXPORTER_COLLECTOR_NAME, name), *_error_type(error_type)),
             monotonic=True,
             start=stats.start_time_unix_nano,
         )
-    for drop in stats.dropped:
-        attrs = (
-            (sem.ATTR_DISPATCHARR_SIGNAL, drop.signal),
-            (sem.ATTR_DISPATCHARR_DROP_REASON, drop.reason),
+    if not stats.durations:
+        return []
+    points = [
+        (((sem.ATTR_IO_M7KNI_EXPORTER_COLLECTOR_NAME, name), *_error_type(error_type)), value)
+        for (name, error_type), value in sorted(stats.durations.items())
+    ]
+    return [
+        _histogram(
+            sem.METRIC_IO_M7KNI_EXPORTER_COLLECTOR_DURATION,
+            out.time_unix_nano,
+            stats.start_time_unix_nano,
+            points,
         )
+    ]
+
+
+def _component(signal: Signal) -> Attributes:
+    kind = _EXPORTERS[signal][0]
+    return ((sem.ATTR_OTEL_COMPONENT_NAME, f"{kind}/0"), (sem.ATTR_OTEL_COMPONENT_TYPE, kind))
+
+
+def _export_stats(out: MetricBuffer, stats: ExporterStats) -> list[MetricSeries]:
+    def items(signal: Signal, count: int, error_type: str = "") -> None:
+        _, name, unit = _EXPORTERS[signal]
+        out.add(
+            name,
+            unit,
+            count,
+            (*_component(signal), *_error_type(error_type)),
+            monotonic=True,
+            start=stats.start_time_unix_nano,
+        )
+
+    for sent in stats.exported:
+        items(sent.signal, sent.count, sent.error_type)
+    for drop in stats.dropped:
+        if drop.reason != sem.VALUE_DISPATCHARR_DROP_REASON_REDIS_OVERFLOW:
+            items(drop.signal, drop.count, drop.reason)
+            continue
+        # A saturated bridge drain is not an export of a known number of spans.
         out.add(
             sem.METRIC_DISPATCHARR_OTEL_EXPORT_DROPPED,
             "{item}",
             drop.count,
-            attrs,
+            (
+                (sem.ATTR_DISPATCHARR_SIGNAL, drop.signal),
+                (sem.ATTR_DISPATCHARR_DROP_REASON, drop.reason),
+            ),
             monotonic=True,
             start=stats.start_time_unix_nano,
         )
+    if not stats.operations:
+        return []
+    points = [
+        (
+            (*_component(op.signal), *_error_type(op.error_type)),
+            (op.bucket_counts, op.total_seconds),
+        )
+        for op in stats.operations
+    ]
+    return [
+        _histogram(
+            sem.METRIC_OTEL_SDK_EXPORTER_OPERATION_DURATION,
+            out.time_unix_nano,
+            stats.start_time_unix_nano,
+            points,
+        )
+    ]
 
 
 def collect_metrics(
@@ -55,6 +176,7 @@ def collect_metrics(
     identity_resolver: ClientIdentityResolver,
     exporter_stats: ExporterStats,
     stop_event: StopEvent,
+    collector_stats: CollectorStats,
 ) -> list[MetricSeries]:
     """Collect enabled metrics, isolating failures at each data-source boundary."""
     if not config.enable_metrics or stop_event.is_set():
@@ -69,12 +191,15 @@ def collect_metrics(
             return
         out = MetricBuffer(now)
         started = time.monotonic()
+        error_type = ""
         try:
             collect(out)
-        except Exception:  # noqa: BLE001 - one unavailable collector must not stop siblings.
+        except Exception as exc:  # noqa: BLE001 - one unavailable collector must not stop siblings.
+            error_type = collector_stats.error(name, exc)
             _LOG.warning("Dispatcharr metrics collector unavailable: %s", name)
         else:
             if not stop_event.is_set():
+                collector_stats.last_success[name] = time.time()
                 for item in out.series():
                     prior = series.get(item.name)
                     series[item.name] = (
@@ -83,11 +208,8 @@ def collect_metrics(
                         else replace(prior, datapoints=prior.datapoints + item.datapoints)
                     )
         finally:
-            own.add(
-                sem.METRIC_DISPATCHARR_OTEL_COLLECTION_DURATION,
-                "s",
-                time.monotonic() - started,
-                ((sem.ATTR_DISPATCHARR_COLLECTOR_NAME, name),),
+            observe_duration(
+                collector_stats.durations, (name, error_type), time.monotonic() - started
             )
 
     def orm(name: str, collect: Callable[[MetricBuffer, Models], None]) -> None:
@@ -125,7 +247,8 @@ def collect_metrics(
         if redis is not None and not stop_event.is_set():
             try:
                 active = proxy.active_streams_by_user(redis, stop_event)
-            except Exception:  # noqa: BLE001 - still report the user's configured limit.
+            except Exception as exc:  # noqa: BLE001 - still report the user's configured limit.
+                collector_stats.error("users", exc)
                 _LOG.warning("Dispatcharr active stream counts by user unavailable")
         orm("users", lambda out, models: inventory.collect_users(out, models, active))
     if redis is not None:
@@ -146,10 +269,13 @@ def collect_metrics(
                 )
 
             orm(name, snapshot)
-    if config.include_integration_packet_slapper:
+    if config.include_integration_packet_slapper and redis is not None:
         run("packet_slapper", lambda out: integrations.collect_packet_slapper(out, redis))
-    if config.include_integration_stream_usage:
+    if config.include_integration_stream_usage and redis is not None:
         run("stream_usage", lambda out: integrations.collect_stream_usage(out, redis))
 
-    _export_stats(own, exporter_stats)
-    return sorted([*series.values(), *own.series()], key=lambda item: item.name)
+    histograms = [
+        *_collector_stats(own, collector_stats),
+        *_export_stats(own, exporter_stats),
+    ]
+    return sorted([*series.values(), *own.series(), *histograms], key=lambda item: item.name)

@@ -7,6 +7,7 @@ import gzip
 import logging
 import ssl
 import time
+from bisect import bisect_left
 from collections.abc import Buffer, Callable, Iterable, Iterator, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -41,10 +42,27 @@ _RETRYABLE: Final = frozenset({429, 502, 503, 504})
 _FAILURE_LOG_INTERVAL: Final = 300.0
 _LOG = logging.getLogger(__name__)
 
+# Bucket boundaries of every duration histogram, in seconds.
+DURATION_BOUNDS: Final = (
+    0.005,
+    0.01,
+    0.025,
+    0.05,
+    0.075,
+    0.1,
+    0.25,
+    0.5,
+    0.75,
+    1.0,
+    2.5,
+    5.0,
+    7.5,
+    10.0,
+)
+
 AttrValue = str | int | float | bool
 Attributes = tuple[tuple[str, AttrValue], ...]
 Signal = Literal["metrics", "logs", "traces"]
-Outcome = Literal["success", "failure"]
 DropReason = Literal["http_4xx", "http_5xx", "network", "timeout", "redis_overflow"]
 
 
@@ -59,6 +77,8 @@ class MetricDataPoint:
     time_unix_nano: int
     value: int | float
     start_time_unix_nano: int = 0
+    # Set for a histogram point only, where `value` is the sum of the observations.
+    bucket_counts: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -66,7 +86,7 @@ class MetricSeries:
     name: str
     description: str
     unit: str
-    kind: Literal["gauge", "sum"]
+    kind: Literal["gauge", "sum", "histogram"]
     datapoints: tuple[MetricDataPoint, ...]
     is_monotonic: bool = False
 
@@ -104,6 +124,16 @@ class SpanData:
     events: tuple[SpanEventData, ...] = ()
     status_code: int = 0
     status_message: str = ""
+
+
+def observe_duration[Key](
+    histograms: dict[Key, tuple[tuple[int, ...], float]], key: Key, seconds: float
+) -> None:
+    """Add one duration to the cumulative bucket counts and sum held for a key."""
+    counts, total = histograms.get(key, ((0,) * (len(DURATION_BOUNDS) + 1), 0.0))
+    bucket = bisect_left(DURATION_BOUNDS, seconds)  # Upper bounds are inclusive.
+    counts = (*counts[:bucket], counts[bucket] + 1, *counts[bucket + 1 :])
+    histograms[key] = counts, total + seconds
 
 
 def signal_url(base_endpoint: str, signal_path: str) -> str:
@@ -163,7 +193,22 @@ def _attributes(field: int, attributes: Attributes) -> bytes:
     )
 
 
+def _histogram_point(point: MetricDataPoint) -> bytes:
+    return (
+        _fixed64(2, point.start_time_unix_nano)
+        + _fixed64(3, point.time_unix_nano)
+        + _fixed64(4, sum(point.bucket_counts))
+        + b"\x29"
+        + pack("<d", point.value)
+        + _message(6, pack(f"<{len(point.bucket_counts)}Q", *point.bucket_counts))
+        + _message(7, pack(f"<{len(DURATION_BOUNDS)}d", *DURATION_BOUNDS))
+        + _attributes(9, point.attributes)
+    )
+
+
 def _point(point: MetricDataPoint) -> bytes:
+    if point.bucket_counts:
+        return _histogram_point(point)
     value = (
         b"\x31" + pack("<q", point.value)
         if isinstance(point.value, int)
@@ -194,6 +239,8 @@ def _metric_group(series: MetricSeries) -> _MetricGroup:
     metadata = _text(1, series.name) + _text(2, series.description) + _text(3, series.unit)
     if series.kind == "gauge":
         return _MetricGroup(metadata, 5, b"")
+    if series.kind == "histogram":
+        return _MetricGroup(metadata, 9, _uint(2, 2))  # Cumulative temporality.
     return _MetricGroup(metadata, 7, _uint(2, 2) + _uint(3, int(series.is_monotonic)))
 
 
@@ -359,11 +406,13 @@ def _chunks(
 
 
 @dataclass(frozen=True)
-class ExportBatchStats:
+class ExportOperationStats:
+    """Durations of the export attempts of one signal. `error_type` is empty on success."""
+
     signal: Signal
-    outcome: Outcome
-    count: int
-    latest_duration_seconds: float
+    error_type: str
+    bucket_counts: tuple[int, ...]
+    total_seconds: float
 
 
 @dataclass(frozen=True)
@@ -374,10 +423,20 @@ class ExportDropStats:
 
 
 @dataclass(frozen=True)
+class ExportItemStats:
+    """Items the receiver accepted, or refused in a partial success when `error_type` is set."""
+
+    signal: Signal
+    count: int
+    error_type: str = ""
+
+
+@dataclass(frozen=True)
 class ExporterStats:
     start_time_unix_nano: int
-    batches: tuple[ExportBatchStats, ...] = ()
+    operations: tuple[ExportOperationStats, ...] = ()
     dropped: tuple[ExportDropStats, ...] = ()
+    exported: tuple[ExportItemStats, ...] = ()
     auth_paused: bool = False
     rejected_items: int = 0
     oversized_items: int = 0
@@ -676,7 +735,8 @@ class OtlpHttpExporter:
         self._auth_paused = False
         self._deferred: dict[Signal, tuple[float, DropReason]] = {}
         self._started = time.time_ns()
-        self._batches: dict[tuple[Signal, Outcome], tuple[int, float]] = {}
+        self._operations: dict[tuple[Signal, str], tuple[tuple[int, ...], float]] = {}
+        self._exported: dict[tuple[Signal, str], int] = {}
         self._dropped: dict[tuple[Signal, DropReason], int] = {}
         self._rejected = 0
         self._oversized = 0
@@ -696,11 +756,18 @@ class OtlpHttpExporter:
         self._resource_attrs = resource_attrs
 
     def stats_snapshot(self) -> ExporterStats:
-        """Return immutable counters and latest timings, with no inputs or response text."""
+        """Return immutable counters and timings, with no inputs or response text."""
         return ExporterStats(
             self._started,
-            tuple(ExportBatchStats(*key, *value) for key, value in sorted(self._batches.items())),
+            tuple(
+                ExportOperationStats(*key, *value)
+                for key, value in sorted(self._operations.items())
+            ),
             tuple(ExportDropStats(*key, count) for key, count in sorted(self._dropped.items())),
+            tuple(
+                ExportItemStats(signal, count, error_type)
+                for (signal, error_type), count in sorted(self._exported.items())
+            ),
             self._auth_paused,
             self._rejected,
             self._oversized,
@@ -813,13 +880,23 @@ class OtlpHttpExporter:
                 if attempt.reason is not None:
                     self._drop(signal, attempt.reason, count - acknowledged)
                 self._rejected += attempt.rejected
+                if attempt.rejected:  # A partial success: the receiver took the rest.
+                    rejected = min(attempt.rejected, size)
+                    self._count_exported(signal, "rejected", rejected)
+                    self._count_exported(signal, "", size - rejected)
                 return False
             acknowledged += size
+            self._count_exported(signal, "", size)
             if on_chunk_ack is not None:
                 on_chunk_ack(acknowledged)
             if acknowledged == count:
                 return True
         return False
+
+    def _count_exported(self, signal: Signal, error_type: str, count: int) -> None:
+        if count:
+            key = (signal, error_type)
+            self._exported[key] = self._exported.get(key, 0) + count
 
     def record_bridge_overflow(self, saturated_drains: int) -> None:
         """Count saturated in-process Redis drains, not estimated dropped spans."""
@@ -858,7 +935,13 @@ class OtlpHttpExporter:
         deadline: float | None,
         max_retries: int,
     ) -> _Attempt:
+        started = time.monotonic()
         result = self._send_attempts(signal, path, payload, stop_event, deadline, max_retries)
+        # One observation per export, retries included. A cancelled send has no outcome.
+        error_type = result.reason or ("rejected" if result.rejected else "")
+        if result.ok or error_type:
+            elapsed = time.monotonic() - started
+            observe_duration(self._operations, (signal, error_type), elapsed)
         self._log_outcome(signal, result)
         return result
 
@@ -883,10 +966,6 @@ class OtlpHttpExporter:
             finished = time.monotonic()
             if result.ok and deadline is not None and finished >= deadline:
                 result = _Attempt(reason="timeout")
-            outcome: Outcome = "success" if result.ok else "failure"
-            key = (signal, outcome)
-            previous = self._batches.get(key, (0, 0.0))[0]
-            self._batches[key] = (previous + 1, finished - started)
             if result.status in (401, 403):
                 self._auth_paused = True
             if result.retry_after > 0 and result.reason is not None:

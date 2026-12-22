@@ -16,7 +16,12 @@ templates:
             (.metrics[], .events[], .spans[], .attribute_groups[]) | .attributes[]?
           ] | unique_by(.key) | sort_by(.key)
         ),
-        enums: [.attributes[] | select(.type | type == "object")],
+        enums: (
+          [
+            .attributes[],
+            (.metrics[].attributes[]? | select(.key == "otel.component.type"))
+          ] | unique_by(.key) | map(select(.type | type == "object"))
+        ),
         metrics: (.metrics | sort_by(.name)),
         events: (.events | sort_by(.name)),
         spans: (.spans | sort_by(.name.templates[0].pattern))

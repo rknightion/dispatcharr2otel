@@ -23,9 +23,11 @@ from dispatcharr2otel import _dispatcharr
 from dispatcharr2otel.config import RuntimeConfig
 from dispatcharr2otel.identity import ClientIdentityResolver
 from dispatcharr2otel.otlp import (
-    ExportBatchStats,
+    DURATION_BOUNDS,
     ExportDropStats,
     ExporterStats,
+    ExportItemStats,
+    ExportOperationStats,
     SpanData,
     encode_logs_request,
     encode_metrics_request,
@@ -145,10 +147,15 @@ def _payloads(directory: Path) -> tuple[dict[str, bytes], dict[str, Counter[str]
             ClientIdentityResolver(),
             ExporterStats(
                 fixture.NOW * 10**9,
-                (ExportBatchStats("logs", "success", 7, 0.2),),
-                (ExportDropStats("traces", "timeout", 11),),
+                (ExportOperationStats("logs", "", (7,) + (0,) * len(DURATION_BOUNDS), 0.02),),
+                (
+                    ExportDropStats("traces", "timeout", 11),
+                    ExportDropStats("traces", "redis_overflow", 1),
+                ),
+                tuple(ExportItemStats(signal, 5) for signal in ("metrics", "logs", "traces")),
             ),
             Event(),
+            metrics.CollectorStats(fixture.NOW * 10**9, errors={("users", "ValueError"): 1}),
         )
         events = logs.SystemEventPoller().poll(
             None,
@@ -295,7 +302,7 @@ def _validate(report, sent: dict[str, Counter[str]]) -> None:
         expected = {
             name
             for name in stats[f"seen_registry_{definitions}"]
-            if name.startswith("dispatcharr.")
+            if name.startswith(("dispatcharr.", "io.m7kni.", "otel.sdk."))
         }
         if definitions == "spans" and expected != {f"dispatcharr.{name}" for name in SPAN_KINDS}:
             raise CheckError("Weaver span definitions and name/kind matchers differ")
