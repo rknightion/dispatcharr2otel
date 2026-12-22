@@ -1170,55 +1170,87 @@ t_ingest = traces(
 # ---------------------------------------------------------------------------
 
 x_batches = ts(
-    "Export batches by signal and outcome",
+    "Export attempts by signal and outcome",
     [
         q(
-            f"sum by (dispatcharr_signal, dispatcharr_export_outcome) (rate(dispatcharr_otel_export_batches_total{{{SEL}}}[$__rate_interval]))",
-            "{{dispatcharr_signal}} {{dispatcharr_export_outcome}}",
+            f"sum by (otel_component_type, error_type) (rate(otel_sdk_exporter_operation_duration_seconds_count{{{SEL}}}[$__rate_interval]))",
+            "{{otel_component_type}} {{error_type}}",
         )
     ],
     unit="ops",
 )
 x_fail = stat(
-    "Failed exports (1h)",
-    f'sum(increase(dispatcharr_otel_export_batches_total{{{SEL}, dispatcharr_export_outcome!="success"}}[1h])) or vector(0)',
+    "Failed export attempts (1h)",
+    f'sum(increase(otel_sdk_exporter_operation_duration_seconds_count{{{SEL}, error_type!=""}}[1h])) or vector(0)',
     steps=RED0,
     colormode="background",
     decimals=0,
 )
+EXPORTED = f'{{__name__=~"otel_sdk_exporter_(metric_data_point|log|span)_exported_total", {SEL}, error_type!=""}}'
 x_drop = stat(
-    "Dropped items (1h)",
-    sum0(f"increase(dispatcharr_otel_export_dropped_total{{{SEL}}}[1h])"),
+    "Items that failed to export (1h)",
+    sum0(f"increase({EXPORTED}[1h])"),
     steps=RED0,
     colormode="background",
     decimals=0,
 )
 x_dropts = ts(
-    "Dropped items by reason",
+    "Lost telemetry by reason",
     [
+        q(
+            f"sum by (otel_component_type, error_type) (increase({EXPORTED}[$__rate_interval]))",
+            "{{otel_component_type}} {{error_type}}",
+        ),
         q(
             f"sum by (dispatcharr_signal, dispatcharr_drop_reason) (increase(dispatcharr_otel_export_dropped_total{{{SEL}}}[$__rate_interval]))",
             "{{dispatcharr_signal}} {{dispatcharr_drop_reason}}",
-        )
+        ),
     ],
     bars=True,
 )
 x_dur = ts(
-    "Export duration",
+    "Mean export duration",
     [
         q(
-            f"dispatcharr_otel_export_duration_seconds{{{SEL}}}",
-            "{{dispatcharr_signal}} {{dispatcharr_export_outcome}}",
+            f"sum by (otel_component_type, error_type) (rate(otel_sdk_exporter_operation_duration_seconds_sum{{{SEL}}}[$__rate_interval]))"
+            f" / sum by (otel_component_type, error_type) (rate(otel_sdk_exporter_operation_duration_seconds_count{{{SEL}}}[$__rate_interval]))",
+            "{{otel_component_type}} {{error_type}}",
         )
     ],
     unit="s",
 )
 x_coll = ts(
-    "Collector duration",
-    [q(f"dispatcharr_otel_collection_duration_seconds{{{SEL}}}", "{{dispatcharr_collector_name}}")],
+    "Mean collector duration",
+    [
+        q(
+            f"sum by (io_m7kni_exporter_collector_name) (rate(io_m7kni_exporter_collector_duration_seconds_sum{{{SEL}}}[$__rate_interval]))"
+            f" / sum by (io_m7kni_exporter_collector_name) (rate(io_m7kni_exporter_collector_duration_seconds_count{{{SEL}}}[$__rate_interval]))",
+            "{{io_m7kni_exporter_collector_name}}",
+        )
+    ],
     unit="s",
     stack=True,
     fill=30,
+)
+x_age = ts(
+    "Time since each collector last succeeded",
+    [
+        q(
+            f"time() - io_m7kni_exporter_collector_last_success_timestamp_seconds{{{SEL}}}",
+            "{{io_m7kni_exporter_collector_name}}",
+        )
+    ],
+    unit="s",
+)
+x_errors = ts(
+    "Collector errors",
+    [
+        q(
+            f"sum by (io_m7kni_exporter_collector_name, error_type) (increase(io_m7kni_exporter_collector_errors_total{{{SEL}}}[$__rate_interval]))",
+            "{{io_m7kni_exporter_collector_name}} {{error_type}}",
+        )
+    ],
+    bars=True,
 )
 x_celery = ts(
     "Celery queue depth",
@@ -1226,7 +1258,7 @@ x_celery = ts(
 )
 x_series = stat(
     "Active metric series",
-    f'count({{{SEL}, __name__=~"dispatcharr_.*"}})',
+    f'count({{{SEL}, __name__=~"(dispatcharr|io_m7kni|otel_sdk)_.*"}})',
     description="Series the plugin is pushing now. Watch this after turning on per-channel or client identity options.",
 )
 
@@ -1381,6 +1413,7 @@ TABS = [
                 [
                     (8, [(x_batches, 12), (x_dur, 12)]),
                     (8, [(x_dropts, 12), (x_coll, 12)]),
+                    (8, [(x_age, 12), (x_errors, 12)]),
                     (8, [(x_celery, 24)]),
                 ],
             ),

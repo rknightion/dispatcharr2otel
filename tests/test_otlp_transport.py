@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from struct import unpack
 from threading import Event, Thread
 from time import monotonic, sleep
 from types import SimpleNamespace
@@ -24,8 +25,8 @@ import pytest
 from dispatcharr2otel import __version__, _semconv, otlp
 from dispatcharr2otel.config import RuntimeConfig, parse_settings
 from dispatcharr2otel.otlp import (
-    ExportBatchStats,
     ExportDropStats,
+    ExportOperationStats,
     LogRecordData,
     MetricDataPoint,
     MetricSeries,
@@ -173,6 +174,28 @@ def test_metrics_wire_matches_pinned_upstream_fixture() -> None:
     _assert_fixture(
         encode_metrics_request(_RESOURCE, [_GAUGE, _SUM], _FIXTURE_SCHEMA), _METRICS_WIRE
     )
+
+
+def test_histogram_encodes_inclusive_bucket_bounds() -> None:
+    held: dict[str, tuple[tuple[int, ...], float]] = {}
+    for seconds in (0.005, 0.006, 60.0):
+        otlp.observe_duration(held, "one", seconds)
+    counts, total = held["one"]
+    point = otlp.MetricDataPoint((("k", "v"),), 2, total, 1, counts)
+    payload = encode_metrics_request(
+        _RESOURCE, [otlp.MetricSeries("h", "", "s", "histogram", (point,))], _FIXTURE_SCHEMA
+    )
+    (resource,) = _length_fields(payload, 1)
+    (scope,) = _length_fields(resource, 2)
+    (metric,) = _length_fields(scope, 2)
+    (histogram,) = _length_fields(metric, 9)
+    assert histogram.endswith(b"\x10\x02")  # Cumulative temporality.
+    (encoded,) = _length_fields(histogram, 1)
+    (buckets,) = _length_fields(encoded, 6)
+    (bounds,) = _length_fields(encoded, 7)
+    expected = [1, 1, *[0] * (len(otlp.DURATION_BOUNDS) - 2), 1]
+    assert list(unpack(f"<{len(buckets) // 8}Q", buckets)) == expected
+    assert list(unpack(f"<{len(bounds) // 8}d", bounds)) == list(otlp.DURATION_BOUNDS)
 
 
 def test_logs_wire_matches_pinned_upstream_fixture() -> None:
@@ -387,13 +410,14 @@ def test_retryable_statuses_get_at_most_one_retry_and_abort_rest_of_tick(
     assert len(wire_server.received) == (2 if retry else 1)
     assert len({payload for _, _, payload in wire_server.received}) == 1
     stats = exporter.stats_snapshot()
-    assert len(stats.batches) == 1
-    assert isinstance(stats.batches[0], ExportBatchStats)
-    assert (stats.batches[0].signal, stats.batches[0].outcome, stats.batches[0].count) == (
+    (attempts,) = stats.operations
+    assert isinstance(attempts, ExportOperationStats)
+    assert (attempts.signal, attempts.error_type, sum(attempts.bucket_counts)) == (
         "logs",
-        "failure",
-        2 if retry else 1,
+        "http_4xx" if status < 500 else "http_5xx",
+        1,  # One export operation, whether or not it retried.
     )
+    assert not stats.exported
     assert stats.dropped == (
         ExportDropStats("logs", "http_4xx" if status < 500 else "http_5xx", 501),
     )
@@ -758,6 +782,7 @@ def test_partial_rejections_are_not_acked_or_retried_but_warnings_are_acked(
     assert not exporter.export_logs([_LOG], stop, on_chunk_ack=acks.append)
     assert acks == [] and len(wire_server.received) == 1 and stop.waits == []
     assert exporter.stats_snapshot().rejected_items == 1
+    assert exporter.stats_snapshot().exported == (otlp.ExportItemStats("logs", 1, "rejected"),)
     assert exporter.export_logs([_LOG], stop, on_chunk_ack=acks.append)
     assert acks == [1] and len(wire_server.received) == 2
 

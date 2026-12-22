@@ -23,7 +23,7 @@ SCHEMA_URL = f"{{ ctx.schema_base_url }}/{{ '{' }}VERSION{{ '}' }}"
 {{ assignment('ATTR_' ~ constant(attribute.key), attribute.key) }}
 {% endfor %}
 
-# Dispatcharr attribute enum values
+# Attribute enum values
 {% for attribute in ctx.enums | sort(attribute='key') %}
 {% for member in attribute.type.members | sort(attribute='id') %}
 {{ assignment('VALUE_' ~ constant(attribute.key) ~ '_' ~ constant(member.id), member.value) }}

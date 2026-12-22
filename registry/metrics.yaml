@@ -53,13 +53,6 @@ attribute_groups:
       - ref: dispatcharr.client.id
         requirement_level: opt_in
         note: Only in full client identity mode.
-  - id: dispatcharr.metric.export
-    visibility: internal
-    attributes:
-      - ref: dispatcharr.signal
-        requirement_level: required
-      - ref: dispatcharr.export.outcome
-        requirement_level: required
 metrics:
   - name: dispatcharr.m3u.account.count
     instrument: gauge
@@ -376,34 +369,14 @@ metrics:
     annotations:
       value_type: int
       legacy_metrics: [dispatcharr_info, dispatcharr_exporter_info]
-  - name: dispatcharr.otel.collection.duration
-    instrument: gauge
-    unit: s
-    stability: development
-    brief: Elapsed time of the latest collection per collector.
-    attributes: [{ref: dispatcharr.collector.name, requirement_level: required}]
-    annotations: {value_type: double}
-  - name: dispatcharr.otel.export.duration
-    instrument: gauge
-    unit: s
-    stability: development
-    brief: Elapsed time of the latest export attempt by signal and outcome.
-    attributes: [{ref_group: dispatcharr.metric.export}]
-    annotations: {value_type: double}
-  - name: dispatcharr.otel.export.batches
-    instrument: counter
-    unit: '{batch}'
-    stability: development
-    brief: Number of export batches by signal and outcome.
-    note: Cumulative monotonic Sum with the current leader's start time.
-    attributes: [{ref_group: dispatcharr.metric.export}]
-    annotations: {value_type: int, temporality: cumulative}
   - name: dispatcharr.otel.export.dropped
     instrument: counter
     unit: '{item}'
     stability: development
-    brief: Number of dropped telemetry items by signal and reason.
-    note: Cumulative monotonic Sum with the current leader's start time.
+    brief: Number of saturated drains of the in-process trace bridge, which lost spans.
+    note: >-
+      Cumulative monotonic Sum with the current leader's start time. Items that fail to export are
+      counted by the otel.sdk.exporter metrics.
     attributes:
       - ref: dispatcharr.signal
         requirement_level: required

@@ -19,7 +19,7 @@ just setup-weaver </dev/null
 just check-semconv </dev/null
 ```
 
-Setup verifies the pinned Weaver CLI checksum. The SemConv job checks the `registry/` schema and compares the [generated telemetry reference](reference/telemetry.md) and Python constants with fresh output. Change the registry or templates and run `just gen-semconv` rather than editing the generated files.
+Setup verifies the pinned Weaver CLI checksum. The registry imports the [shared exporter names](https://github.com/rknightion/.github/tree/main/telemetry/registry) from a release of `rknightion/.github`, listed in `registry/shared.yaml`. They need Weaver 0.30.0 or later. The SemConv job checks the `registry/` schema and compares the [generated telemetry reference](reference/telemetry.md) and Python constants with fresh output. Change the registry or templates and run `just gen-semconv` rather than editing the generated files.
 
 The final step runs the actual collectors, log tailer, event correlator and opt-in worker hooks with synthetic sources. It posts uncompressed protobuf on loopback and checks Weaver's JSON report for receipt, definition matches and zero violations. It does not connect to Dispatcharr or need credentials. The registry dependency is public; the gate may need network access to resolve it. The check is not evidence that an external receiver, a real worker or a live deployment is healthy.
 

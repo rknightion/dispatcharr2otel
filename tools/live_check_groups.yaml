@@ -1,6 +1,6 @@
 file_format: definition/2
 
-# Weaver 0.29 cannot match an entity to a bare Resource, or a log event
+# Weaver cannot match an entity to a bare Resource, or a log event
 # definition to a span annotation. These groups attach the existing registry
 # attributes to those wire sample types. They do not define any new attributes.
 attribute_groups:

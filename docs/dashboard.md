@@ -29,7 +29,7 @@ Log panels also match `service_instance_id=~".+"`. Only the plugin's OTLP logs c
 - **Users and integrations**: per-user limits, sign-ins, playlist downloads, Stream Usage and Packet Slapper.
 - **Events and logs**: log volume, warnings, playback events and the raw log stream.
 - **Traces**: span rate, latency and errors from TraceQL metrics, and trace tables for playback, web requests, Celery and ingestion.
-- **Exporter health**: failed exports, dropped items, export and collector duration, series count and Celery queues.
+- **Exporter health**: failed exports and the items they lost, export and collector duration, each collector's last success and errors, series count and Celery queues.
 
 ![Streams and clients tab](images/dashboard-streams.png)
 

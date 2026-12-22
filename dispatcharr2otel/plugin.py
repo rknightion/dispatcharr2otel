@@ -122,6 +122,7 @@ class _LeaderService:
         self.config = RuntimeConfig()
         self.exporter = otlp.OtlpHttpExporter(self.config)
         self.identity = ClientIdentityResolver()
+        self.collector_stats = metrics.CollectorStats()
         self.file = logs.LogFileTailer()
         self.events = logs.SystemEventPoller()
         self.correlator: traces.TraceCorrelator | None = None
@@ -195,7 +196,11 @@ class _LeaderService:
     def _metrics_tick(self) -> None:
         if self.config.enable_metrics:
             series = metrics.collect_metrics(
-                self.config, self.identity, self.exporter.stats_snapshot(), self.stop
+                self.config,
+                self.identity,
+                self.exporter.stats_snapshot(),
+                self.stop,
+                self.collector_stats,
             )
             self.exporter.export_metrics(series, self.stop)
 

@@ -7,25 +7,31 @@ import re
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
+_REFERENCE = _ROOT / "docs" / "reference" / "telemetry.md"
 # OpenTelemetry Prometheus compatibility suffixes for the units the registry uses.
 _SUFFIX = {"By": "_bytes", "s": "_seconds", "d": "_days", "bit/s": "_bit_per_second"}
 
 
 def _prometheus_names() -> set[str]:
-    text = (_ROOT / "registry" / "metrics.yaml").read_text(encoding="utf-8")
+    # The generated reference holds the resolved registry, imported names included.
+    rows = re.findall(
+        r"^\| `([a-z0-9_.]+)` \| (Gauge|Histogram|Monotonic Sum)[^|]*\| `\w+` \| `([^`]+)` \|",
+        _REFERENCE.read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    assert len(rows) > 50
     names = set()
-    for block in re.split(r"\n  - name: ", text)[1:]:
-        name = block.split("\n", 1)[0].strip()
-        instrument = re.search(r"\n    instrument: (\w+)", block)
-        unit = re.search(r"\n    unit: '?([^'\n]+)'?", block)
-        assert instrument and unit, name
-        suffix = _SUFFIX.get(unit[1], "")
-        if unit[1] == "1" and instrument[1] == "gauge":
+    for name, instrument, unit in rows:
+        suffix = _SUFFIX.get(unit, "")
+        if unit == "1" and instrument == "Gauge":
             suffix = "_ratio"
-        elif unit[1].endswith("/s") and unit[1].startswith("{"):
+        elif unit.endswith("/s") and unit.startswith("{"):
             suffix = "_per_second"
-        total = "_total" if instrument[1] == "counter" else ""
-        names.add(name.replace(".", "_") + suffix + total)
+        base = name.replace(".", "_") + suffix
+        if instrument == "Histogram":
+            names.update(base + part for part in ("_bucket", "_count", "_sum"))
+        else:
+            names.add(base + ("_total" if instrument == "Monotonic Sum" else ""))
     return names
 
 
@@ -42,8 +48,9 @@ def _prometheus_queries() -> list[str]:
 def test_dashboard_queries_use_exported_metric_names() -> None:
     exported = _prometheus_names()
     queries = _prometheus_queries()
-    used = {name for expr in queries for name in re.findall(r"\b(dispatcharr_[a-z0-9_]+)\{", expr)}
-    patterns = {p for expr in queries for p in re.findall(r'__name__=~"(dispatcharr_[^"]+)"', expr)}
+    prefix = r"(?:dispatcharr|io_m7kni|otel_sdk)_"
+    used = {name for expr in queries for name in re.findall(rf"\b({prefix}[a-z0-9_]+)\{{", expr)}
+    patterns = {p for expr in queries for p in re.findall(r'__name__=~"([^"]+)"', expr)}
     assert len(used) > 40
     assert used - exported == set()
     assert {p for p in patterns if not any(re.fullmatch(p, name) for name in exported)} == set()

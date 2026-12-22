@@ -189,11 +189,6 @@ attributes:
     type: int
     stability: development
     brief: Dispatcharr user account level.
-  - key: dispatcharr.collector.name
-    type: string
-    stability: development
-    brief: Name of the metrics collector that ran.
-    examples: [inventory, proxy, integrations]
   - key: dispatcharr.signal
     type:
       members:
@@ -202,20 +197,9 @@ attributes:
         - {id: traces, stability: development}
     stability: development
     brief: Telemetry signal being exported.
-  - key: dispatcharr.export.outcome
-    type:
-      members:
-        - {id: success, stability: development}
-        - {id: failure, stability: development}
-    stability: development
-    brief: Whether the export batch succeeded.
   - key: dispatcharr.drop.reason
     type:
       members:
-        - {id: timeout, stability: development}
-        - {id: http_4xx, stability: development}
-        - {id: http_5xx, stability: development}
-        - {id: network, stability: development}
         - {id: redis_overflow, stability: development}
     stability: development
     brief: Why a telemetry item was dropped.

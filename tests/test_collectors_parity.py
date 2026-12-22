@@ -15,7 +15,12 @@ import pytest
 from dispatcharr2otel import _dispatcharr
 from dispatcharr2otel.config import RuntimeConfig
 from dispatcharr2otel.identity import ClientIdentityResolver
-from dispatcharr2otel.otlp import ExportBatchStats, ExportDropStats, ExporterStats
+from dispatcharr2otel.otlp import (
+    ExportDropStats,
+    ExporterStats,
+    ExportItemStats,
+    ExportOperationStats,
+)
 from dispatcharr2otel.signals import metrics
 
 _NOW = 2_000_000
@@ -315,12 +320,13 @@ def runtime(monkeypatch):
     return model, redis, cleanup
 
 
-def _collect(config=None, stats=None, stop=None):
+def _collect(config=None, stats=None, stop=None, collectors=None):
     collected = metrics.collect_metrics(
         config or RuntimeConfig(),
         ClientIdentityResolver(),
         stats or ExporterStats(5),
         stop or Event(),
+        collectors or metrics.CollectorStats(),
     )
     indexed = {series.name.removeprefix("dispatcharr."): series for series in collected}
     assert len(indexed) == len(collected)
@@ -569,8 +575,9 @@ def test_optional_snapshots_and_exporter_start_times(runtime, caplog):
     redis.values[_USAGE] = json.dumps(usage)
     stats = ExporterStats(
         123,
-        (ExportBatchStats("logs", "success", 7, 0.2),),
-        (ExportDropStats("traces", "timeout", 11),),
+        (ExportOperationStats("logs", "", (7, 0), 0.2),),
+        (ExportDropStats("traces", "timeout", 11), ExportDropStats("traces", "redis_overflow", 2)),
+        (ExportItemStats("logs", 5),),
     )
     result = _collect(config, stats)
     assert not any(name.startswith(("speedtest.", "usage.")) for name in _collect())
@@ -618,23 +625,28 @@ def test_optional_snapshots_and_exporter_start_times(runtime, caplog):
     ) == [4]
     assert result["usage.period.transfer"].kind == "gauge"
     assert _values(result, "usage.last_poll_time") == [22]
-    assert _values(
-        result,
-        "otel.export.duration",
-        **{"dispatcharr.signal": "logs", "dispatcharr.export.outcome": "success"},
-    ) == [0.2]
-    for name, expected in (("otel.export.batches", 7), ("otel.export.dropped", 11)):
+    (sent,) = result["otel.sdk.exporter.operation.duration"].datapoints
+    assert (sent.value, sent.bucket_counts, sent.start_time_unix_nano) == (0.2, (7, 0), 123)
+    assert dict(sent.attributes) == {
+        "otel.component.name": "otlp_http_log_exporter/0",
+        "otel.component.type": "otlp_http_log_exporter",
+    }
+    for name, expected, error_type in (
+        ("otel.sdk.exporter.log.exported", 5, None),
+        ("otel.sdk.exporter.span.exported", 11, "timeout"),
+        ("otel.export.dropped", 2, None),
+    ):
         series = result[name]
         assert series.kind == "sum" and series.is_monotonic
         assert [(dp.value, dp.start_time_unix_nano) for dp in series.datapoints] == [
             (expected, 123)
         ]
+        assert dict(series.datapoints[0].attributes).get("error.type") == error_type
     assert _values(result, "instance.info", **{"service.version": "0.34.1"}) == [1]
-    assert (
-        _values(
-            result, "otel.collection.duration", **{"dispatcharr.collector.name": "packet_slapper"}
-        )[0]
-        >= 0
+    assert _values(
+        result,
+        "io.m7kni.exporter.collector.duration",
+        **{"io.m7kni.exporter.collector.name": "packet_slapper"},
     )
     for bad in (
         "{",
@@ -672,6 +684,62 @@ def test_collector_failures_cleanup_and_keep_siblings(runtime, monkeypatch, capl
     assert _values(result, "speedtest.last_attempt_success") == [0]
     assert "m3u_accounts" in caplog.text and "live" in caplog.text
     assert _SOURCE not in caplog.text
+
+
+def test_collector_history_reports_success_failure_and_duration(runtime, monkeypatch):
+    models, redis, _ = runtime
+    success = "io.m7kni.exporter.collector.last_success.timestamp"
+    duration = "io.m7kni.exporter.collector.duration"
+    errors = "io.m7kni.exporter.collector.errors"
+    name = "io.m7kni.exporter.collector.name"
+    accounts = models.M3UAccount.objects
+
+    class BrokenAccounts:
+        def exclude(self, **_):
+            raise RuntimeError(_SOURCE)
+
+    history = metrics.CollectorStats()
+    models.M3UAccount.objects = BrokenAccounts()
+    failed = _collect(collectors=history)
+    # Never zero before the first success: the series is absent.
+    assert not _values(failed, success, **{name: "m3u_accounts"})
+    assert _values(failed, success, **{name: "channels"})[0] > 0
+    assert _values(failed, errors, **{name: "m3u_accounts", "error.type": "RuntimeError"}) == [1]
+    (point,) = [
+        dp for dp in failed[duration].datapoints if dict(dp.attributes)[name] == "m3u_accounts"
+    ]
+    assert dict(point.attributes)["error.type"] == "RuntimeError"
+    assert sum(point.bucket_counts) == 1
+    assert _SOURCE not in repr(failed)
+
+    models.M3UAccount.objects = accounts
+    recovered = _collect(collectors=history)
+    (finished,) = _values(recovered, success, **{name: "m3u_accounts"})
+    assert finished > 0
+    assert _values(recovered, errors, **{name: "m3u_accounts"}) == [1]
+    assert [
+        sum(dp.bucket_counts)
+        for dp in recovered[duration].datapoints
+        if dict(dp.attributes)[name] == "channels"
+    ] == [2]
+
+    models.M3UAccount.objects = BrokenAccounts()
+    broken_again = _collect(collectors=history)
+    assert _values(broken_again, success, **{name: "m3u_accounts"}) == [finished]
+    assert _values(broken_again, errors, **{name: "m3u_accounts"}) == [2]
+
+    # An unreadable Redis snapshot is a failed collection, not a success with no data.
+    get = redis.get
+
+    def broken_get(key):
+        if key == _PACKET:
+            raise ConnectionError(_SOURCE)
+        return get(key)
+
+    monkeypatch.setattr(redis, "get", broken_get)
+    packet = _collect(RuntimeConfig(include_integration_packet_slapper=True), collectors=history)
+    assert not _values(packet, success, **{name: "packet_slapper"})
+    assert _values(packet, errors, **{name: "packet_slapper"}) == [1]
 
 
 def test_metrics_disable_and_stop_avoid_collection(runtime):
