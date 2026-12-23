@@ -164,15 +164,6 @@ class _Redis:
             key for key in (*self.values, *self.hashes, *self.sets, _VOD) if fnmatchcase(key, match)
         ]
 
-    def scan_iter(self, *, match, count):
-        # Like redis-py, this advances across empty pages without yielding.
-        cursor = 0
-        while True:
-            cursor, keys = self.scan(cursor, match=match, count=count)
-            yield from keys
-            if cursor == 0:
-                return
-
     def hgetall(self, key):
         return self.hashes.get(key, {})
 
@@ -781,18 +772,20 @@ def test_user_collection_keeps_available_data_without_reporting_partial_success(
     runtime, monkeypatch, caplog
 ):
     models, redis, _ = runtime
-    scan_iter = redis.scan_iter
+    scan = redis.scan
     user_rows = models.User.objects
     elapsed = 0
     tick = 0
 
-    def scan(*, match, count):
+    def scan_page(cursor, *, match, count):
         nonlocal elapsed
-        yield from scan_iter(match=match, count=count)
-        if match == "live:channel:*:clients:*":
-            elapsed += 3
-            if redis_state == "scan_error":
-                raise ConnectionError(_SOURCE)
+        if match != "live:channel:*:clients:*":
+            return scan(cursor, match=match, count=count)
+        if cursor != 0:
+            raise ConnectionError(_SOURCE)
+        elapsed += 3
+        next_cursor, keys = scan(cursor, match=match, count=count)
+        return (17 if redis_state == "scan_error" else next_cursor), keys
 
     def client():
         if redis_state == "lookup_error":
@@ -806,7 +799,7 @@ def test_user_collection_keeps_available_data_without_reporting_partial_success(
             raise RuntimeError(_SOURCE)
         return user_rows.filter(**fields)
 
-    monkeypatch.setattr(redis, "scan_iter", scan)
+    monkeypatch.setattr(redis, "scan", scan_page)
     models.User.objects = SimpleNamespace(filter=filter_users)
     monkeypatch.setattr(_dispatcharr, "get_redis_client", client)
     monkeypatch.setattr(
@@ -967,10 +960,9 @@ class _RedisRoundTrips:
         self.failures = {}
         self.before_request: Callable[[tuple[tuple[str, str], ...]], None] = lambda _: None
 
-    def scan_iter(self, *, match, count):
-        # This fake models a single SCAN page per iterator.
+    def scan(self, cursor, *, match, count):
         self.requests.append((("scan", match),))
-        yield from self.redis.scan_iter(match=match, count=count)
+        return self.redis.scan(cursor, match=match, count=count)
 
     def __getattr__(self, command):
         method = getattr(self.redis, command)

@@ -308,8 +308,11 @@ class Redis:
         }
         self.lists: dict[str, list[str]] = {}
 
-    def scan_iter(self, *, match, count):
-        return (key for key in (*self.values, *self.hashes, *self.sets) if fnmatchcase(key, match))
+    def scan(self, cursor, *, match, count):
+        assert cursor == 0
+        return 0, [
+            key for key in (*self.values, *self.hashes, *self.sets) if fnmatchcase(key, match)
+        ]
 
     def hgetall(self, key):
         return self.hashes.get(key, {})
