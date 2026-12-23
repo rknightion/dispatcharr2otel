@@ -63,7 +63,7 @@ DURATION_BOUNDS: Final = (
 AttrValue = str | int | float | bool
 Attributes = tuple[tuple[str, AttrValue], ...]
 Signal = Literal["metrics", "logs", "traces"]
-DropReason = Literal["http_4xx", "http_5xx", "network", "timeout", "redis_overflow"]
+DropReason = Literal["http_4xx", "http_5xx", "network", "timeout", "redis_overflow", "oversized"]
 
 
 class StopEvent(Protocol):
@@ -871,7 +871,8 @@ class OtlpHttpExporter:
             except (UnicodeError, ValueError, StructError):
                 return False
             if payload is None:
-                self._oversized += 1
+                self._oversized += size
+                self._drop(signal, "oversized", size)
                 return False
             if stop_event.is_set():
                 return False
