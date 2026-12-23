@@ -158,11 +158,20 @@ class _Redis:
         }
         self.sets = {_LIVE_CLIENTS: {"example-one", "example-two", "bad-row"}}
 
+    def scan(self, cursor, *, match, count):
+        assert cursor == 0 and count > 0
+        return 0, [
+            key for key in (*self.values, *self.hashes, *self.sets, _VOD) if fnmatchcase(key, match)
+        ]
+
     def scan_iter(self, *, match, count):
-        assert count > 0
-        for key in (*self.values, *self.hashes, *self.sets, _VOD):
-            if fnmatchcase(key, match):
-                yield key
+        # Like redis-py, this advances across empty pages without yielding.
+        cursor = 0
+        while True:
+            cursor, keys = self.scan(cursor, match=match, count=count)
+            yield from keys
+            if cursor == 0:
+                return
 
     def hgetall(self, key):
         return self.hashes.get(key, {})
@@ -860,6 +869,57 @@ def test_user_collection_keeps_available_data_without_reporting_partial_success(
             if dict(point.attributes)[label] == "users"
         } == durations
     assert _SOURCE not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("cancel_on", "request_count"),
+    [pytest.param(None, 6, id="complete"), ("empty-page", 1), ("nonempty-page", 2), ("hgetall", 3)],
+)
+def test_metrics_redis_scan_cancellation_at_page_boundaries(
+    runtime, monkeypatch, cancel_on, request_count
+):
+    _, redis, _ = runtime
+    stop = Event()
+    first, second, missing = (f"{_LIVE_CLIENTS}:scan-{suffix}" for suffix in ("one", "two", "gone"))
+    redis.hashes.update({first: {"user_id": "7"}, second: {"user_id": "7"}})
+    pages = {0: (17, []), 17: (41, [first]), 41: (0, [first, second, missing])}
+    requests = []
+    scan = redis.scan
+    hgetall = redis.hgetall
+
+    def scan_page(cursor, *, match, count):
+        if match != "live:channel:*:clients:*":
+            return scan(cursor, match=match, count=count)
+        requests.append(("scan", cursor))
+        if (cursor, cancel_on) in ((0, "empty-page"), (17, "nonempty-page")):
+            stop.set()
+        return pages[cursor]
+
+    def read_hash(key):
+        if key in (first, second, missing):
+            requests.append(("hgetall", key))
+            if key == first and cancel_on == "hgetall":
+                stop.set()
+        return hgetall(key)
+
+    monkeypatch.setattr(redis, "scan", scan_page)
+    monkeypatch.setattr(redis, "hgetall", read_hash)
+    result = _collect(RuntimeConfig(include_user_stats=True), stop=stop)
+    expected = [
+        ("scan", 0),
+        ("scan", 17),
+        ("hgetall", first),
+        ("scan", 41),
+        ("hgetall", second),
+        ("hgetall", missing),
+    ]
+    assert stop.is_set() == (cancel_on is not None)
+    assert requests == expected[:request_count], "Unexpected Redis requests across SCAN pages"
+    if cancel_on is None:
+        # Two unique live hashes and one active VOD hash. A vanished key adds nothing.
+        assert _values(result, "user.active_streams", **{"user.name": "viewer-example"}) == [3]
+    else:
+        assert not any(name.startswith("user.") for name in result)
 
 
 def test_metrics_disable_and_stop_avoid_collection(runtime):
