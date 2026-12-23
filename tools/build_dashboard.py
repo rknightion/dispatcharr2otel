@@ -142,11 +142,11 @@ def lq(expr, legend=""):
     return _query(LOKI, "loki", {"expr": expr, "legendFormat": legend, "queryType": "range"})
 
 
-def tq(query, limit=30):
+def tq(query):
     return _query(
         TEMPO,
         "tempo",
-        {"query": query, "queryType": "traceql", "limit": limit, "tableType": "traces"},
+        {"query": query, "queryType": "traceql", "limit": 30, "tableType": "traces"},
     )
 
 
@@ -190,7 +190,6 @@ def stat(
     decimals=None,
     legend="",
     colormode="value",
-    graph="none",
     mappings=None,
     textmode="auto",
 ):
@@ -204,7 +203,7 @@ def stat(
         defaults["decimals"] = decimals
     opts = {
         "colorMode": colormode,
-        "graphMode": graph,
+        "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
         "textMode": textmode,
@@ -223,8 +222,6 @@ def ts(
     description="",
     fill=10,
     stack=False,
-    minval=None,
-    maxval=None,
     bars=False,
     overrides=None,
 ):
@@ -246,10 +243,6 @@ def ts(
             "thresholdsStyle": {"mode": "off"},
         },
     }
-    if minval is not None:
-        defaults["min"] = minval
-    if maxval is not None:
-        defaults["max"] = maxval
     opts = {"legend": LEGEND_RIGHT, "tooltip": {"mode": "multi", "sort": "desc"}}
     return _panel(title, "timeseries", opts, defaults, queries, description, overrides)
 
@@ -259,19 +252,8 @@ def _transform(name, options):
     return {"group": name, "kind": "Transformation", "spec": {"options": options}}
 
 
-def table(
-    title,
-    queries,
-    *,
-    rename=None,
-    hide=(),
-    description="",
-    overrides=None,
-    unit=None,
-    sort=None,
-    extra_transforms=(),
-):
-    exclude = dict.fromkeys(JUNK + list(hide), True)
+def table(title, queries, *, rename=None, description="", overrides=None, sort=None):
+    exclude = dict.fromkeys(JUNK, True)
     for k in rename or {}:
         exclude.pop(k, None)
     transforms = []
@@ -282,14 +264,11 @@ def table(
             "organize", {"excludeByName": exclude, "renameByName": rename or {}, "indexByName": {}}
         )
     )
-    transforms.extend(extra_transforms)
     defaults = {
         "custom": {"align": "auto", "cellOptions": {"type": "auto"}, "filterable": True},
         "thresholds": thresholds([TEXT]),
         "mappings": [],
     }
-    if unit:
-        defaults["unit"] = unit
     opts = {"cellHeight": "sm", "showHeader": True, "footer": {"show": False}}
     if sort:
         opts["sortBy"] = [{"displayName": sort[0], "desc": sort[1]}]
@@ -332,13 +311,13 @@ def logs(title, expr, description=""):
     return _panel(title, "logs", opts, {}, [lq(expr)], description)
 
 
-def traces(title, query, description="", limit=30):
+def traces(title, query, description=""):
     return _panel(
         title,
         "table",
         {"cellHeight": "sm", "showHeader": True},
         {},
-        [tq(query, limit)],
+        [tq(query)],
         description,
     )
 
@@ -351,10 +330,6 @@ def dup(name):
     _elements[new] = copy.deepcopy(_elements[name])
     _elements[new]["spec"]["id"] = pid
     return new
-
-
-def text(content):
-    return _panel("", "text", {"mode": "markdown", "content": content}, {}, [])
 
 
 def grid(rows):
@@ -380,12 +355,12 @@ def grid(rows):
     return {"kind": "GridLayout", "spec": {"items": items}}
 
 
-def row(title, rows, collapse=False):
+def row(title, rows):
     return {
         "kind": "RowsLayoutRow",
         "spec": {
             "title": title,
-            "collapse": collapse,
+            "collapse": False,
             "hideHeader": not title,
             "layout": grid(rows),
         },
