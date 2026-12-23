@@ -21,16 +21,12 @@ class Models:
     Channel: type[OrmModel]
     ChannelGroup: type[OrmModel]
     ChannelStream: type[OrmModel]
-    Stream: type[OrmModel]
-    StreamProfile: type[OrmModel]
     EPGSource: type[OrmModel]
     User: type[OrmModel]
     PluginConfig: type[OrmModel]
     PluginRepo: type[OrmModel]
     Movie: type[OrmModel]
     Episode: type[OrmModel]
-    M3UMovieRelation: type[OrmModel]
-    M3USeriesRelation: type[OrmModel]
     SystemEvent: type[OrmModel]
 
 
@@ -41,7 +37,6 @@ def load_models() -> Models:
         Channel,
         ChannelGroup,
         ChannelStream,
-        Stream,
     )
     from apps.epg.models import EPGSource  # ty: ignore[import-not-found]  # Dispatcharr only.
     from apps.m3u.models import (  # ty: ignore[import-not-found]  # Dispatcharr only.
@@ -52,16 +47,8 @@ def load_models() -> Models:
         PluginConfig,
         PluginRepo,
     )
-    from apps.vod.models import (  # ty: ignore[import-not-found]  # Dispatcharr only.
-        Episode,
-        M3UMovieRelation,
-        M3USeriesRelation,
-        Movie,
-    )
-    from core.models import (  # ty: ignore[import-not-found]  # Dispatcharr only.
-        StreamProfile,
-        SystemEvent,
-    )
+    from apps.vod.models import Episode, Movie  # ty: ignore[import-not-found]  # Dispatcharr only.
+    from core.models import SystemEvent  # ty: ignore[import-not-found]  # Dispatcharr only.
 
     return Models(
         M3UAccount=M3UAccount,
@@ -69,16 +56,12 @@ def load_models() -> Models:
         Channel=Channel,
         ChannelGroup=ChannelGroup,
         ChannelStream=ChannelStream,
-        Stream=Stream,
-        StreamProfile=StreamProfile,
         EPGSource=EPGSource,
         User=User,
         PluginConfig=PluginConfig,
         PluginRepo=PluginRepo,
         Movie=Movie,
         Episode=Episode,
-        M3UMovieRelation=M3UMovieRelation,
-        M3USeriesRelation=M3USeriesRelation,
         SystemEvent=SystemEvent,
     )
 
@@ -101,10 +84,6 @@ class RedisClient(Protocol):
     def llen(self, name: str, /) -> int: ...
     def set(self, name: str, value: str, /, *, ex: int | None = None) -> bool | None: ...
     def delete(self, *names: str) -> int: ...
-    def rpush(self, name: str, *values: str) -> int: ...
-    def lrange(self, name: str, start: int, end: int, /) -> list[str]: ...
-    def ltrim(self, name: str, start: int, end: int, /) -> bool: ...
-    def expire(self, name: str, seconds: int, /) -> bool: ...
 
 
 def get_redis_client() -> RedisClient | None:
@@ -117,26 +96,18 @@ def get_redis_client() -> RedisClient | None:
 
 
 class MetadataFields(Protocol):
-    URL: ClassVar[str]
     STATE: ClassVar[str]
     STREAM_ID: ClassVar[str]
-    CHANNEL_NAME: ClassVar[str]
-    CHANNEL_ID: ClassVar[str]
-    CHANNEL_UUID: ClassVar[str]
-    STREAM_PROFILE: ClassVar[str]
     M3U_PROFILE: ClassVar[str]
     INIT_TIME: ClassVar[str]
     TOTAL_BYTES: ClassVar[str]
     FFMPEG_SPEED: ClassVar[str]
-    FFMPEG_FPS: ClassVar[str]
     ACTUAL_FPS: ClassVar[str]
     FFMPEG_OUTPUT_BITRATE: ClassVar[str]
-    FFMPEG_BITRATE: ClassVar[str]
     VIDEO_CODEC: ClassVar[str]
     VIDEO_BITRATE: ClassVar[str]
     AUDIO_CODEC: ClassVar[str]
     RESOLUTION: ClassVar[str]
-    STREAM_TYPE: ClassVar[str]
     CONNECTED_AT: ClassVar[str]
     BYTES_SENT: ClassVar[str]
     AVG_RATE_KBPS: ClassVar[str]
