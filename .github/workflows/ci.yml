@@ -18,7 +18,7 @@ jobs:
   changes:
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/changes.yml@6b87c19a6b37d32be7853f694fba290b0bd8a58c # v1.64.0
+    uses: rknightion/.github/.github/workflows/changes.yml@282c2e532e9f25650b5e4e9d45ccd67b64c02fab # v1.64.2
     with:
       version-files: |
         pyproject.toml
@@ -50,10 +50,10 @@ jobs:
           persist-credentials: false
 
       - name: Set up uv
-        uses: rknightion/.github/.github/actions/setup-uv@6b87c19a6b37d32be7853f694fba290b0bd8a58c # v1.64.0
+        uses: rknightion/.github/.github/actions/setup-uv@282c2e532e9f25650b5e4e9d45ccd67b64c02fab # v1.64.2
 
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@6b87c19a6b37d32be7853f694fba290b0bd8a58c # v1.64.0
+        uses: rknightion/.github/.github/actions/setup-just@282c2e532e9f25650b5e4e9d45ccd67b64c02fab # v1.64.2
 
       - name: Sync (locked)
         run: just setup
@@ -75,7 +75,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up uv
-        uses: rknightion/.github/.github/actions/setup-uv@6b87c19a6b37d32be7853f694fba290b0bd8a58c # v1.64.0
+        uses: rknightion/.github/.github/actions/setup-uv@282c2e532e9f25650b5e4e9d45ccd67b64c02fab # v1.64.2
 
       - name: Sync Python 3.13 runtime environment
         run: uv sync --locked --python 3.13
@@ -99,7 +99,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@6b87c19a6b37d32be7853f694fba290b0bd8a58c # v1.64.0
+        uses: rknightion/.github/.github/actions/setup-just@282c2e532e9f25650b5e4e9d45ccd67b64c02fab # v1.64.2
 
       - name: Cache Weaver CLI
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -115,25 +115,25 @@ jobs:
 
       # This job runs on every pull request, documentation-only ones included.
       - name: Check the docs
-        uses: rknightion/.github/.github/actions/docs-check@6b87c19a6b37d32be7853f694fba290b0bd8a58c # v1.64.0
+        uses: rknightion/.github/.github/actions/docs-check@282c2e532e9f25650b5e4e9d45ccd67b64c02fab # v1.64.2
 
   actionlint:
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/actionlint.yml@6b87c19a6b37d32be7853f694fba290b0bd8a58c # v1.64.0
+    uses: rknightion/.github/.github/workflows/actionlint.yml@282c2e532e9f25650b5e4e9d45ccd67b64c02fab # v1.64.2
 
   privacy-sweep:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/privacy-sweep.yml@6b87c19a6b37d32be7853f694fba290b0bd8a58c # v1.64.0
+    uses: rknightion/.github/.github/workflows/privacy-sweep.yml@282c2e532e9f25650b5e4e9d45ccd67b64c02fab # v1.64.2
 
   zizmor:
     permissions:
       contents: read
       security-events: write
       actions: read
-    uses: rknightion/.github/.github/workflows/zizmor.yml@6b87c19a6b37d32be7853f694fba290b0bd8a58c # v1.64.0
+    uses: rknightion/.github/.github/workflows/zizmor.yml@282c2e532e9f25650b5e4e9d45ccd67b64c02fab # v1.64.2
     with:
       enforce: true
 
