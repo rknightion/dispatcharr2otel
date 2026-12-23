@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: operator
+---
+
 # Architecture
 
 ## Runtime ownership

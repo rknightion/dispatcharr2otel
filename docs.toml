@@ -34,9 +34,6 @@ Home = [
 [[site.nav]]
 Architecture = "architecture.md"
 
-[[site.nav]]
-Development = "development.md"
-
 [[social]]
 icon = "fontawesome/brands/github"
 link = "https://github.com/rknightion/dispatcharr2otel"

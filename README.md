@@ -70,7 +70,7 @@ Full documentation is published at [m7kni.io/dispatcharr2otel](https://m7kni.io/
 - [Telemetry reference](docs/reference/telemetry.md) - Weaver-generated schema and `dispatcharr_exporter` migration mapping
 - [Grafana dashboard](docs/dashboard.md) - tabs, variables and panel notes for `deploy/grafana/dispatcharr.json`
 - [Architecture](docs/architecture.md) - runtime ownership, checkpoints and handoff limits
-- [Development](docs/development.md) - local tooling, Weaver validation and dev deployment
+- [Development](DEVELOPMENT.md) - local tooling, Weaver validation and dev deployment (for contributors)
 
 ## Development
 

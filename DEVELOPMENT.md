@@ -19,7 +19,7 @@ just setup-weaver </dev/null
 just check-semconv </dev/null
 ```
 
-Setup verifies the pinned Weaver CLI checksum. The registry imports the [shared exporter names](https://github.com/rknightion/.github/tree/main/telemetry/registry) from a release of `rknightion/.github`, listed in `registry/shared.yaml`. They need Weaver 0.30.0 or later. The SemConv job checks the `registry/` schema and compares the [generated telemetry reference](reference/telemetry.md) and Python constants with fresh output. Change the registry or templates and run `just gen-semconv` rather than editing the generated files.
+Setup verifies the pinned Weaver CLI checksum. The registry imports the [shared exporter names](https://github.com/rknightion/.github/tree/main/telemetry/registry) from a release of `rknightion/.github`, listed in `registry/shared.yaml`. They need Weaver 0.30.0 or later. The SemConv job checks the `registry/` schema and compares the [generated telemetry reference](docs/reference/telemetry.md) and Python constants with fresh output. Change the registry or templates and run `just gen-semconv` rather than editing the generated files.
 
 The final step runs the actual collectors, log tailer, event correlator and opt-in worker hooks with synthetic sources. It posts uncompressed protobuf on loopback and checks Weaver's JSON report for receipt, definition matches and zero violations. It does not connect to Dispatcharr or need credentials. The registry dependency is public; the gate may need network access to resolve it. The check is not evidence that an external receiver, a real worker or a live deployment is healthy.
 
@@ -37,6 +37,6 @@ Only run the real recipe against an isolated dev instance that can tolerate a re
 
 After installation:
 
-1. Enable the plugin in Dispatcharr, review the manifest v2 capabilities and verify `GET /api/plugins/plugins/dispatcharr2otel/service-health/` reports `running`. Configure a dev OTLP/HTTP receiver using the [setup guide](index.md#set-up-the-plugin).
+1. Enable the plugin in Dispatcharr, review the manifest v2 capabilities and verify `GET /api/plugins/plugins/dispatcharr2otel/service-health/` reports `running`. Configure a dev OTLP/HTTP receiver using the [setup guide](docs/index.md#set-up-the-plugin).
 2. Tune one test channel with two clients, switch streams or trigger a failover, and check that the receiver sees metrics, scrubbed file logs, structured logs and linked playback traces. With default client identity, check for no client IDs on metrics and no provider URLs. For explicit opt-in testing, send a test API request that queues a Celery task and verify the request and task spans share trace context.
-3. Disable the plugin. Check the service stops within the host's expected join window, inspect database connection behaviour and confirm the test playback was not interrupted. See the [handoff limits](architecture.md#delivery-and-handoff) if the service is slow to stop.
+3. Disable the plugin. Check the service stops within the host's expected join window, inspect database connection behaviour and confirm the test playback was not interrupted. See the [handoff limits](docs/architecture.md#delivery-and-handoff) if the service is slow to stop.

@@ -17,4 +17,4 @@ Keep the default `service_name` unless your deployment groups services different
 - [Generated telemetry reference and migration mapping](reference/telemetry.md)
 - [Example Grafana dashboard](dashboard.md)
 - [Runtime architecture and delivery limits](architecture.md)
-- [Development, Weaver checks and dev validation](development.md)
+- [Development, Weaver checks and dev validation](https://github.com/rknightion/dispatcharr2otel/blob/main/DEVELOPMENT.md) (for contributors, on GitHub)

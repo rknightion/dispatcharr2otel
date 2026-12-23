@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: user
+---
+
 # Telemetry Reference
 
 > Generated from the Weaver registry by `just gen-semconv`. Edit the registry or the template, not this page.

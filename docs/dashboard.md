@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Grafana dashboard
 
 [`deploy/grafana/dispatcharr.json`](https://github.com/rknightion/dispatcharr2otel/blob/main/deploy/grafana/dispatcharr.json) is an example dashboard for everything the plugin exports. It is a Grafana dashboard schema v2 resource with tabs, so it needs Grafana 12 or newer with the v2 dashboard API. Push it with [gcx](https://github.com/grafana/gcx):
