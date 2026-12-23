@@ -10,6 +10,8 @@ Catch-up client transfer and rate rows retain a legacy approximation: the host c
 
 The plugin reports on itself under the names every exporter shares. Each collector has a duration histogram (`io.m7kni.exporter.collector.duration`, with `error.type` when the collection failed), an error count and the time of its last success, all labelled `io.m7kni.exporter.collector.name`. A collector has no last success series until it first succeeds. Delivery to your receiver uses OpenTelemetry's `otel.sdk.exporter` metrics. These histograms and counts restart when another worker becomes the leader. If you are upgrading, see the [old and new names](reference/telemetry.md#migrating-to-the-shared-exporter-names).
 
+When upgrading, update your dashboards and alerts to use the replacement names and attributes in that mapping. The removed series stop being emitted, so queries using them no longer report the exporter health they tracked. Duration metrics are now histograms, and each export operation includes any retries in one observation.
+
 By default `client_identity_mode` groups sessions by device and app instead of putting a client ID on every series. `client_device_map` takes precedence over `resolve_client_hostnames`, which enables cached UDP PTR lookups via the container's resolver. Lookups are bounded by a 250 ms budget per miss and eight misses per metrics tick; an unresolved name falls back to the normal identity rules. Use `channel_aggregate` to reduce cardinality further. Enable `full_client_id` only if the added dimensions on numeric client metrics are useful. Review `include_client_ip` separately if your receiver must not retain client IPs in metrics.
 
 ## Logs
