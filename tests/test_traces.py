@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextvars import Context
+from threading import Event
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -277,7 +279,7 @@ class _Signal:
         return self.receivers.pop(dispatch_uid, None) is not None
 
     def send(self, **kwargs):
-        for receiver in self.receivers.values():
+        for receiver in tuple(self.receivers.values()):
             receiver(**kwargs)
 
 
@@ -333,6 +335,90 @@ def test_worker_flag_cache_and_stop_disconnect_only_the_owner(worker):
     assert all(not signal.receivers for signal in signals.values())
     _request(signals)
     assert redis.flag_reads == 3
+
+
+@pytest.fixture
+def blocked_flag_read(worker, monkeypatch):
+    _, _, redis, _ = worker
+    entered, release = Event(), Event()
+    get = redis.get
+
+    def blocked_get(key):
+        value = get(key)
+        if not entered.is_set():
+            entered.set()
+            if not release.wait(timeout=10):
+                pytest.fail("test did not release the Redis flag read")
+        return value
+
+    monkeypatch.setattr(redis, "get", blocked_get)
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        try:
+            yield threads, entered, release
+        finally:
+            release.set()
+
+
+@pytest.mark.parametrize("warm_cache", [False, True])
+def test_worker_flag_refresh_does_not_block_peer_signals(worker, blocked_flag_read, warm_cache):
+    _, signals, redis, clock = worker
+    threads, entered, release = blocked_flag_read
+    assert set_inprocess_enabled(redis, True)
+    publish = signals["before_task_publish"].send
+    if warm_cache:
+        # Warm the cache with a real signal before blocking its next read.
+        release.set()
+        publish(headers={})
+        entered.clear()
+        release.clear()
+        clock.seconds = 60
+
+    owner_headers, peer_headers = {}, {}
+    owner = threads.submit(publish, headers=owner_headers)
+    assert entered.wait(timeout=2)
+    peer = threads.submit(publish, headers=peer_headers)
+    assert peer in wait([peer], timeout=2).done, "peer signal waited for the Redis flag refresh"
+    peer.result()
+    assert not owner.done() and redis.flag_reads == (2 if warm_cache else 1)
+    assert peer_headers == {}, "an expired flag must not enable new traces"
+    release.set()
+    owner.result(timeout=2)
+    assert "traceparent" in owner_headers
+
+
+@pytest.mark.parametrize(
+    "signal", ["request_finished", "got_request_exception", "task_postrun", "task_failure"]
+)
+def test_worker_flag_skips_lookup_without_capture(worker, signal):
+    _, signals, redis, _ = worker
+    signals[signal].send(task_id="example-task")
+    assert redis.flag_reads == 0, f"{signal} read the Redis flag without a capture"
+
+
+@pytest.mark.parametrize("restart_before_return", [False, True])
+def test_worker_flag_discards_read_that_outlives_stop(
+    worker, blocked_flag_read, restart_before_return
+):
+    hooks, signals, redis, _ = worker
+    threads, entered, release = blocked_flag_read
+    assert set_inprocess_enabled(redis, True)
+    headers = {}
+    owner = threads.submit(signals["before_task_publish"].send, headers=headers)
+    assert entered.wait(timeout=2)
+    threads.submit(hooks.stop).result(timeout=2)
+    assert all(not signal.receivers for signal in signals.values())
+    assert set_inprocess_enabled(redis, False)
+    if restart_before_return:
+        assert hooks.start(signals=signals)
+    release.set()
+    owner.result(timeout=2)
+    if not restart_before_return:
+        assert hooks.start(signals=signals)
+
+    next_headers = {}
+    signals["before_task_publish"].send(headers=next_headers)
+    assert redis.flag_reads == 2, "late refresh repopulated the cache after stop"
+    assert headers == next_headers == {} and redis.spans == []
 
 
 @pytest.mark.parametrize("include_source_urls", [False, True])
