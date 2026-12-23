@@ -385,6 +385,7 @@ class InProcessTracingHooks:
         self._wall = wall_clock
         self._flag_lock = Lock()
         self._flag: tuple[float, _dispatcharr.RedisClient | None] = (float("-inf"), None)
+        self._refresh_epoch: int | None = None
         self._subscriptions: list[tuple[str, Signal]] = []
         self._request: ContextVar[_Capture | None] = ContextVar(
             "dispatcharr2otel.request", default=None
@@ -419,19 +420,22 @@ class InProcessTracingHooks:
                 self._disconnect()
                 return False
             InProcessTracingHooks._owner = self
-            self._epoch += 1
-            self._active = True
+            with self._flag_lock:
+                self._epoch += 1
+                self._active = True
             return True
 
     def stop(self) -> None:
         """Disconnect only the process subscription owned by this handle."""
         with self._install_lock:
             if InProcessTracingHooks._owner is self:
-                self._active = False
+                with self._flag_lock:
+                    self._active = False
+                    self._flag = (float("-inf"), None)
+                    self._refresh_epoch = None
                 self._disconnect()
                 self._request.set(None)
                 self._tasks.set(())
-                self._flag = (float("-inf"), None)
                 InProcessTracingHooks._owner = None
 
     def _disconnect(self) -> None:
@@ -455,21 +459,35 @@ class InProcessTracingHooks:
 
     def _enabled_client(self) -> _dispatcharr.RedisClient | None:
         now = self._clock()
-        expires, client = self._flag
-        if now < expires:
-            return client
         with self._flag_lock:
+            if not self._active:
+                return None
             expires, client = self._flag
             if now < expires:
                 return client
+            # Peers do not wait for Redis or use an expired opt-in.
+            if self._refresh_epoch is not None:
+                return None
+            epoch = self._refresh_epoch = self._epoch
+
+        refreshed = None
+        try:
             try:
                 client = self._redis_provider()
                 if client is not None and client.get(INPROC_ENABLED_KEY) != "1":
                     client = None
             except Exception:  # noqa: BLE001 - Cache failure as disabled to avoid hammering Redis.
                 client = None
-            self._flag = (self._clock() + _FLAG_CACHE_SECONDS, client)
-            return client
+            refreshed = (self._clock() + _FLAG_CACHE_SECONDS, client)
+        finally:
+            with self._flag_lock:
+                if self._refresh_epoch == epoch:
+                    self._refresh_epoch = None
+                    if refreshed is not None:
+                        self._flag = refreshed
+                else:
+                    client = None  # Stop invalidated this refresh, even if hooks restarted.
+        return client
 
     def _capture(self, name: str, attrs: Attributes, parent: _Parent | None) -> _Capture:
         return _Capture(
@@ -511,14 +529,13 @@ class InProcessTracingHooks:
         )
 
     def _request_exception(self, **_: Any) -> None:
-        if self._enabled_client() is not None and (capture := self._request.get()) is not None:
+        if (capture := self._request.get()) is not None and self._enabled_client() is not None:
             capture.error = _error_type(sys.exception())
 
     def _request_finished(self, **_: Any) -> None:
-        client = self._enabled_client()
         if (capture := self._request.get()) is not None:
             self._request.set(None)
-            self._emit(client, capture)
+            self._emit(self._enabled_client(), capture)
 
     def _publish(
         self, *, sender: object = None, headers: Any = None, routing_key: object = None, **_: Any
@@ -557,15 +574,13 @@ class InProcessTracingHooks:
     def _task_error(
         self, *, task_id: object = None, exception: BaseException | None = None, **_: Any
     ) -> None:
-        if self._enabled_client() is None:
-            return
         for key, capture in reversed(self._tasks.get()):
             if key == task_id:
-                capture.error = _error_type(exception)
+                if self._enabled_client() is not None:
+                    capture.error = _error_type(exception)
                 return
 
     def _task_finished(self, *, task_id: object = None, state: str | None = None, **_: Any) -> None:
-        client = self._enabled_client()
         tasks = self._tasks.get()
         for index in range(len(tasks) - 1, -1, -1):
             key, capture = tasks[index]
@@ -573,5 +588,5 @@ class InProcessTracingHooks:
                 self._tasks.set(tasks[:index] + tasks[index + 1 :])
                 if state == "FAILURE" and not capture.error:
                     capture.error = "_OTHER"
-                self._emit(client, capture)
+                self._emit(self._enabled_client(), capture)
                 return
