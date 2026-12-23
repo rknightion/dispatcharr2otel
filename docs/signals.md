@@ -17,6 +17,8 @@ The plugin reports on itself under the names every exporter shares. Each collect
 
 When upgrading, update your dashboards and alerts to use the replacement names and attributes in that mapping. The removed series stop being emitted, so queries using them no longer report the exporter health they tracked. Duration metrics are now histograms, and each export operation includes any retries in one observation.
 
+If a telemetry item cannot fit in a protobuf request on its own, the exporter counts it once with `error.type=oversized` on that signal's item counter. It does not acknowledge the item or count the items left unsent after it. A later export that retries and rejects the same item counts it again, so this is not a measure of permanent loss.
+
 By default `client_identity_mode` groups sessions by device and app instead of putting a client ID on every series. `client_device_map` takes precedence over `resolve_client_hostnames`, which enables cached UDP PTR lookups via the container's resolver. Lookups are bounded by a 250 ms budget per miss and eight misses per metrics tick; an unresolved name falls back to the normal identity rules. Use `channel_aggregate` to reduce cardinality further. Enable `full_client_id` only if the added dimensions on numeric client metrics are useful. Review `include_client_ip` separately if your receiver must not retain client IPs in metrics.
 
 ## Logs
