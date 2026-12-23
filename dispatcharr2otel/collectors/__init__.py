@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from itertools import islice
 from typing import Any, Literal, Protocol, cast
 
 from .._dispatcharr import RedisClient
 from ..otlp import Attributes, MetricDataPoint, MetricSeries, StopEvent
 
 _MAX_INT = (1 << 63) - 1
+# Bound the number of buffered replies; the size of each Redis hash can vary.
+_READ_BATCH_SIZE = 16
 
 
 class _ScanningRedis(RedisClient, Protocol):
@@ -71,13 +74,62 @@ def text(value: object) -> str:
     return value[:256]
 
 
+def _absent_hash(exc: Exception) -> bool:
+    return isinstance(exc, UnicodeError) or str(exc).startswith("WRONGTYPE ")
+
+
 def read_hash(redis: RedisClient, key: str) -> Mapping[str, Any]:
     try:
         return mapping(redis.hgetall(key))
     except Exception as exc:
-        if isinstance(exc, UnicodeError) or str(exc).startswith("WRONGTYPE "):
+        if _absent_hash(exc):
             return {}
         raise
+
+
+def read_batches[T](
+    redis: RedisClient | None,
+    command: Literal["get", "hgetall"],
+    items: Iterable[T],
+    key: Callable[[T], str],
+    stop: StopEvent,
+) -> Iterator[tuple[T, object]]:
+    """Read independent values in order, retaining at most one window of replies."""
+    factory = getattr(redis, "pipeline", None)
+    size = _READ_BATCH_SIZE if callable(factory) else 1
+    pending = iter(items)
+    while not stop.is_set() and (batch := tuple(islice(pending, size))):
+        replies = None
+        if callable(factory) and len(batch) > 1 and not stop.is_set():
+            try:
+                with factory(transaction=False) as pipe:
+                    enqueue = getattr(pipe, command)
+                    for item in batch:
+                        enqueue(key(item))
+                    if stop.is_set():
+                        return
+                    replies = pipe.execute(raise_on_error=False)
+            except UnicodeError:
+                # redis-py may abort decoding the whole window rather than return
+                # the bad reply. Replay in order to apply each command's policy.
+                replies = None
+        for index, item in enumerate(batch):
+            if stop.is_set():
+                return
+            if replies is not None:
+                value = replies[index]
+                if isinstance(value, Exception):
+                    if command != "hgetall" or not _absent_hash(value):
+                        raise value
+                    value = None
+            elif redis is None:
+                value = None
+            elif command == "hgetall":
+                value = read_hash(redis, key(item))
+            else:
+                value = redis.get(key(item))
+            yield item, value
+        del replies, value
 
 
 class MetricBuffer:

@@ -12,8 +12,8 @@ from .. import _dispatcharr
 from .. import _semconv as sem
 from .._dispatcharr import Models, RedisClient
 from ..config import RuntimeConfig
-from ..otlp import Attributes
-from . import MetricBuffer, integer, mapping, number, text
+from ..otlp import Attributes, StopEvent
+from . import MetricBuffer, integer, mapping, number, read_batches, text
 
 _EPG_STATUSES = (
     sem.VALUE_DISPATCHARR_EPG_SOURCE_STATUS_IDLE,
@@ -82,11 +82,15 @@ def collect_accounts(out: MetricBuffer, models: Models, config: RuntimeConfig) -
         )
 
 
-def collect_profiles(out: MetricBuffer, models: Models, redis: RedisClient | None) -> None:
+def collect_profiles(
+    out: MetricBuffer, models: Models, redis: RedisClient | None, stop: StopEvent
+) -> None:
     profiles = models.M3UAccountProfile.objects.select_related("m3u_account").exclude(
         m3u_account__name__iexact="custom"
     )
-    for profile in profiles:
+    for profile, raw in read_batches(
+        redis, "get", profiles, lambda profile: f"profile_connections:{profile.id}", stop
+    ):
         attrs: Attributes = (
             (sem.ATTR_DISPATCHARR_M3U_ACCOUNT_NAME, text(profile.m3u_account.name)),
             (sem.ATTR_DISPATCHARR_M3U_PROFILE_NAME, text(profile.name)),
@@ -94,7 +98,6 @@ def collect_profiles(out: MetricBuffer, models: Models, redis: RedisClient | Non
         limit = profile.max_streams
         out.add(sem.METRIC_DISPATCHARR_M3U_PROFILE_CONNECTIONS_LIMIT, "{connection}", limit, attrs)
         if redis is not None:
-            raw = redis.get(f"profile_connections:{profile.id}")
             current = 0 if raw is None else integer(raw)
             out.add(sem.METRIC_DISPATCHARR_M3U_PROFILE_CONNECTIONS, "{connection}", current, attrs)
             if current is not None and limit > 0:
