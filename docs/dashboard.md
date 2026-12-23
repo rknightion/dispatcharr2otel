@@ -38,8 +38,8 @@ Log panels also match `service_instance_id=~".+"`. Only the plugin's OTLP logs c
 
 An export operation includes any HTTP retry. If the retry succeeds, the operation counts as a success.
 An item left unacknowledged can be counted again on a later retry, so item failures do not measure
-permanent loss. Read the bridge drain series separately: it counts times the Redis trace bridge drain
-hit its limit, not the number of spans dropped.
+permanent loss. Read the bridge drain series separately: it counts drains where the Redis trace bridge
+held 4096 spans, not the number of spans dropped.
 
 ![Streams and clients tab](images/dashboard-streams.png)
 
@@ -57,5 +57,3 @@ An empty panel usually means the source data does not exist, not that the plugin
 ![Users and integrations tab](images/dashboard-integrations.png)
 
 ![Traces tab](images/dashboard-traces.png)
-
-![Exporter health tab](images/dashboard-exporter-health.png)
