@@ -18,20 +18,25 @@ _READ_BATCH_SIZE = 16
 class _ScanningRedis(RedisClient, Protocol):
     # The pinned decoded redis-py client exposes SCAN, but the shared adapter's
     # protocol does not. Keep the extra read-only contract local to metrics.
-    def scan_iter(self, *, match: str, count: int) -> Iterator[str]: ...
+    def scan(self, cursor: int, *, match: str, count: int) -> tuple[int, list[str]]: ...
 
 
 def scan_keys(redis: RedisClient, pattern: str, stop: StopEvent) -> Iterator[str]:
-    """Read unique matching keys. Redis SCAN may repeat keys during mutation."""
-    if stop.is_set():
-        return
+    """Read unique matching keys in page order until cancelled or the scan ends."""
+    client = cast("_ScanningRedis", redis)
     seen: set[str] = set()
-    for key in cast("_ScanningRedis", redis).scan_iter(match=pattern, count=100):
-        if stop.is_set():
+    cursor = 0
+    # An empty page can still have a continuation cursor.
+    while not stop.is_set():
+        cursor, keys = client.scan(cursor, match=pattern, count=100)
+        for key in keys:
+            if stop.is_set():
+                return
+            if isinstance(key, str) and key not in seen:
+                seen.add(key)
+                yield key
+        if cursor == 0:
             return
-        if isinstance(key, str) and key not in seen:
-            seen.add(key)
-            yield key
 
 
 def mapping(value: object) -> Mapping[str, Any]:
