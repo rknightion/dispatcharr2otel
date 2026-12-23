@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.0.0](https://github.com/rknightion/dispatcharr2otel/compare/v0.1.0...v1.0.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* move the exporter's own metrics to the shared exporter names ([#121](https://github.com/rknightion/dispatcharr2otel/issues/121))
+
+### Features
+
+* move the exporter's own metrics to the shared exporter names ([#121](https://github.com/rknightion/dispatcharr2otel/issues/121)) ([2b36930](https://github.com/rknightion/dispatcharr2otel/commit/2b3693010927af68836f0a73b21ed3f7bba9396b))
+
+
+### Documentation
+
+* give every page a kind and a reader, and check it in CI ([#129](https://github.com/rknightion/dispatcharr2otel/issues/129)) ([6c5c270](https://github.com/rknightion/dispatcharr2otel/commit/6c5c270872c151b5eae650d56d9cf14b691e5844))
+* keep project-specific checks and remove repeated instructions ([#68](https://github.com/rknightion/dispatcharr2otel/issues/68)) ([7d4b81e](https://github.com/rknightion/dispatcharr2otel/commit/7d4b81e3fc3177556208f0c4989048dc0e699c21))
+* optimise GitHub README and visuals for discoverability ([#93](https://github.com/rknightion/dispatcharr2otel/issues/93)) ([22dac92](https://github.com/rknightion/dispatcharr2otel/commit/22dac92e210914589902ee4b84acb339401c9c8f))
+* refresh documentation for changes since v0.1.0 ([#126](https://github.com/rknightion/dispatcharr2otel/issues/126)) ([da6e626](https://github.com/rknightion/dispatcharr2otel/commit/da6e62614b62d1a14a5461d7bb76d251b86b2948))
+
 ## [0.1.0](https://github.com/rknightion/dispatcharr2otel/compare/v0.1.0...v0.1.0) (2026-12-09)
 
 
