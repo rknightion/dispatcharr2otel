@@ -766,6 +766,100 @@ def test_collector_history_reports_success_failure_and_duration(runtime, monkeyp
     assert _values(packet, errors, **{name: "packet_slapper"}) == [1]
 
 
+def test_user_collection_keeps_available_data_without_reporting_partial_success(
+    runtime, monkeypatch, caplog
+):
+    models, redis, _ = runtime
+    scan_iter = redis.scan_iter
+    user_rows = models.User.objects
+    elapsed = 0
+    tick = 0
+
+    def scan(*, match, count):
+        nonlocal elapsed
+        yield from scan_iter(match=match, count=count)
+        if match == "live:channel:*:clients:*":
+            elapsed += 3
+            if redis_state == "scan_error":
+                raise ConnectionError(_SOURCE)
+
+    def client():
+        if redis_state == "lookup_error":
+            raise TimeoutError(_SOURCE)
+        return None if redis_state == "missing" else redis
+
+    def filter_users(**fields):
+        nonlocal elapsed
+        elapsed += 2
+        if orm_fails:
+            raise RuntimeError(_SOURCE)
+        return user_rows.filter(**fields)
+
+    monkeypatch.setattr(redis, "scan_iter", scan)
+    models.User.objects = SimpleNamespace(filter=filter_users)
+    monkeypatch.setattr(_dispatcharr, "get_redis_client", client)
+    monkeypatch.setattr(
+        metrics,
+        "time",
+        SimpleNamespace(time_ns=lambda: tick * 10**9, time=lambda: tick, monotonic=lambda: elapsed),
+    )
+    config = RuntimeConfig(include_user_stats=True)
+    history = metrics.CollectorStats()
+    user = {"user.name": "viewer-example"}
+    orm_samples = {
+        "user.info": ({**user, "user.id": "7", "dispatcharr.user.level": 1}, 1),
+        "user.joined_time": (user, _NOW - 500),
+        "user.stream_limit": (user, 5),
+    }
+    full_samples = {**orm_samples, "user.active_streams": (user, 3)}
+    last_success = []
+    durations = {}
+    errors = {}
+    collector = "io.m7kni.exporter.collector"
+    label = f"{collector}.name"
+
+    for tick, case in enumerate(
+        (
+            ("scan_error", False, "ConnectionError", 5, orm_samples),
+            ("ok", False, None, 5, full_samples),
+            ("ok", True, "RuntimeError", 5, {}),
+            ("scan_error", True, "RuntimeError", 5, {}),  # No double count when both reads fail.
+            ("missing", False, "ConnectionError", 2, orm_samples),
+            ("lookup_error", False, "TimeoutError", 2, orm_samples),
+            ("ok", False, None, 5, full_samples),
+        ),
+        start=1,
+    ):
+        redis_state, orm_fails, error, seconds, samples = case
+        result = _collect(config, collectors=history)
+        assert {
+            name: (dict(point.attributes), point.value)
+            for name, series in result.items()
+            if name.startswith("user.")
+            for point in series.datapoints
+        } == samples
+        if error is None:
+            last_success = [tick]
+        else:
+            errors[error] = errors.get(error, 0) + 1
+        assert _values(result, f"{collector}.last_success.timestamp", **{label: "users"}) == (
+            last_success
+        ), "Partial or failed user collection must not advance last success"
+        assert {
+            dict(point.attributes)["error.type"]: point.value
+            for point in result[f"{collector}.errors"].datapoints
+            if dict(point.attributes)[label] == "users"
+        } == errors
+        count, total = durations.get(error, (0, 0))
+        durations[error] = count + 1, total + seconds
+        assert {
+            dict(point.attributes).get("error.type"): (sum(point.bucket_counts), point.value)
+            for point in result[f"{collector}.duration"].datapoints
+            if dict(point.attributes)[label] == "users"
+        } == durations
+    assert _SOURCE not in caplog.text
+
+
 def test_metrics_disable_and_stop_avoid_collection(runtime):
     _, _, cleanup = runtime
     stop = Event()
