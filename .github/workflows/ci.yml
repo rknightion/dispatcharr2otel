@@ -113,6 +113,10 @@ jobs:
       - name: Validate the registry and generated files
         run: just check-semconv < /dev/null
 
+      # This job runs on every pull request, documentation-only ones included.
+      - name: Check the docs
+        uses: rknightion/.github/.github/actions/docs-check@6b87c19a6b37d32be7853f694fba290b0bd8a58c # v1.64.0
+
   actionlint:
     permissions:
       contents: read

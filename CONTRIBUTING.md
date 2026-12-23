@@ -11,7 +11,7 @@ facts is edited here; changes to the rest go to that repository.
 ## This repository
 
 <!-- vended:repo-facts:begin -->
-`just setup` expects `uv` (which provisions Python 3.15 from `.python-version` for local tooling). Shipped plugin code under `dispatcharr2otel/` targets Dispatcharr's Python 3.13 runtime with zero third-party install dependencies, and pull request CI runs tests on both Python 3.13 and Python 3.15. `just check` runs formatting, Ruff linting, `ty` type-checking, `pytest`, byte-compilation, version sync, and plugin ZIP validation in a few seconds with no external services. Project documentation lives in `docs/` with its site manifest in `docs.toml`.
+`just setup` expects `uv` (which provisions Python 3.15 from `.python-version` for local tooling). Shipped plugin code under `dispatcharr2otel/` targets Dispatcharr's Python 3.13 runtime with zero third-party install dependencies, and pull request CI runs tests on both Python 3.13 and Python 3.15. `just check` runs formatting, Ruff linting, `ty` type-checking, `pytest`, byte-compilation, version sync, and plugin ZIP validation in a few seconds with no external services. Project documentation lives in `docs/` with its site manifest in `docs.toml`. [DEVELOPMENT.md](DEVELOPMENT.md) covers the local workflow, the Weaver telemetry check and validation on a disposable dev host.
 <!-- vended:repo-facts:end -->
 
 ## Get set up
