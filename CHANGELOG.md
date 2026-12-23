@@ -1,5 +1,35 @@
 # Changelog
 
+## [1.0.1](https://github.com/rknightion/dispatcharr2otel/compare/v1.0.0...v1.0.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **dashboard:** distinguish export failures from bridge saturation ([#138](https://github.com/rknightion/dispatcharr2otel/issues/138)) ([685b9bc](https://github.com/rknightion/dispatcharr2otel/commit/685b9bc7fb7d6e6c92e52a88d784ecb1c7c70a0c))
+* **metrics:** report one outcome for user collection ([#140](https://github.com/rknightion/dispatcharr2otel/issues/140)) ([cbd50c9](https://github.com/rknightion/dispatcharr2otel/commit/cbd50c97d51c99e4b914992dff317d0c60678960))
+* **metrics:** stop before fetching another Redis scan page ([#144](https://github.com/rknightion/dispatcharr2otel/issues/144)) ([9855ea7](https://github.com/rknightion/dispatcharr2otel/commit/9855ea770640cfa21200127a190f389dd23b8065))
+* **otlp:** count oversized items as failed exports ([#139](https://github.com/rknightion/dispatcharr2otel/issues/139)) ([1015966](https://github.com/rknightion/dispatcharr2otel/commit/10159668ecda2d6356113cc4d5739f20bf9abc8b))
+* **traces:** keep worker signals off the Redis refresh lock ([#134](https://github.com/rknightion/dispatcharr2otel/issues/134)) ([754458b](https://github.com/rknightion/dispatcharr2otel/commit/754458b7e2d7121ed54892645e4169d8232452d4))
+
+
+### Performance Improvements
+
+* **metrics:** bound independent Redis reads ([#142](https://github.com/rknightion/dispatcharr2otel/issues/142)) ([2e330bc](https://github.com/rknightion/dispatcharr2otel/commit/2e330bc0ffd00c36d1ddb3be6ee83d390ebde572))
+
+
+### Code Refactoring
+
+* **adapter:** require only the host models and methods in use ([#133](https://github.com/rknightion/dispatcharr2otel/issues/133)) ([bd36277](https://github.com/rknightion/dispatcharr2otel/commit/bd3627731721d4ce9cc99396c2c307f5de0aa879))
+* **dashboard:** remove unused generator options ([#143](https://github.com/rknightion/dispatcharr2otel/issues/143)) ([9127311](https://github.com/rknightion/dispatcharr2otel/commit/91273118df8dc0bbf06d216b6033e7f02a15facc))
+* **metrics:** share Redis reply error classification ([#146](https://github.com/rknightion/dispatcharr2otel/issues/146)) ([6f2c45f](https://github.com/rknightion/dispatcharr2otel/commit/6f2c45f41bf11cff1c05ee771d943890b9d3704f))
+
+
+### Documentation
+
+* describe trace bridge saturation without implying loss ([#147](https://github.com/rknightion/dispatcharr2otel/issues/147)) ([0e63c6e](https://github.com/rknightion/dispatcharr2otel/commit/0e63c6e7326b41bf1826bb336da94f8cca714373))
+* refresh documentation for changes since e59b0cebbec0 ([#141](https://github.com/rknightion/dispatcharr2otel/issues/141)) ([8c2399d](https://github.com/rknightion/dispatcharr2otel/commit/8c2399daaac54951b997f6a1ff83b6e55784f34a))
+* refresh documentation for changes since v1.0.0 ([#137](https://github.com/rknightion/dispatcharr2otel/issues/137)) ([e59b0ce](https://github.com/rknightion/dispatcharr2otel/commit/e59b0cebbec060371a7d54d175531e51c1c43714))
+
 ## [1.0.0](https://github.com/rknightion/dispatcharr2otel/compare/v0.1.0...v1.0.0) (2026-12-23)
 
 
