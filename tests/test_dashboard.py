@@ -6,7 +6,10 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 _ROOT = Path(__file__).resolve().parents[1]
+_DASHBOARD = _ROOT / "deploy" / "grafana" / "dispatcharr.json"
 _REFERENCE = _ROOT / "docs" / "reference" / "telemetry.md"
 # OpenTelemetry Prometheus compatibility suffixes for the units the registry uses.
 _SUFFIX = {"By": "_bytes", "s": "_seconds", "d": "_days", "bit/s": "_bit_per_second"}
@@ -36,7 +39,7 @@ def _prometheus_names() -> set[str]:
 
 
 def _prometheus_queries() -> list[str]:
-    dashboard = json.loads((_ROOT / "deploy" / "grafana" / "dispatcharr.json").read_text("utf-8"))
+    dashboard = json.loads(_DASHBOARD.read_text("utf-8"))
     return [
         query["spec"]["query"]["spec"]["expr"]
         for element in dashboard["spec"]["elements"].values()
@@ -54,3 +57,25 @@ def test_dashboard_queries_use_exported_metric_names() -> None:
     assert len(used) > 40
     assert used - exported == set()
     assert {p for p in patterns if not any(re.fullmatch(p, name) for name in exported)} == set()
+
+
+@pytest.mark.parametrize(
+    ("panel_id", "title_terms", "description_terms"),
+    [
+        (76, ("operations",), ("same operation", "retry")),
+        (77, ("failed", "operations"), ("final outcome", "successful retry")),
+        (78, ("failed to export",), ("unacknowledged", "retried")),
+        (79, ("items", "bridge"), ("saturated redis drains", "not dropped spans")),
+    ],
+)
+def test_dashboard_distinguishes_export_failures_and_bridge_saturation(
+    panel_id: int, title_terms: tuple[str, ...], description_terms: tuple[str, ...]
+) -> None:
+    dashboard = json.loads(_DASHBOARD.read_text("utf-8"))
+    panel = dashboard["spec"]["elements"][f"panel-{panel_id}"]["spec"]
+    title = panel["title"].lower()
+    assert "lost" not in title
+    for term in title_terms:
+        assert term in title
+    for term in description_terms:
+        assert term in panel["description"].lower()
