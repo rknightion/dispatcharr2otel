@@ -79,7 +79,7 @@ def text(value: object) -> str:
     return value[:256]
 
 
-def _absent_hash(exc: Exception) -> bool:
+def is_absent_reply_error(exc: Exception) -> bool:
     return isinstance(exc, UnicodeError) or str(exc).startswith("WRONGTYPE ")
 
 
@@ -87,7 +87,7 @@ def read_hash(redis: RedisClient, key: str) -> Mapping[str, Any]:
     try:
         return mapping(redis.hgetall(key))
     except Exception as exc:
-        if _absent_hash(exc):
+        if is_absent_reply_error(exc):
             return {}
         raise
 
@@ -124,7 +124,7 @@ def read_batches[T](
             if replies is not None:
                 value = replies[index]
                 if isinstance(value, Exception):
-                    if command != "hgetall" or not _absent_hash(value):
+                    if command != "hgetall" or not is_absent_reply_error(value):
                         raise value
                     value = None
             elif redis is None:

@@ -1071,6 +1071,37 @@ def test_metrics_redis_pipeline_reduces_round_trips(runtime, monkeypatch, prefix
         assert after < before // 2, f"Too many Redis trips for {key_prefix}"
 
 
+@pytest.mark.parametrize(
+    ("reply", "live_clients", "errors"),
+    [
+        pytest.param({"example-one", "example-two", "bad-row"}, [2], {}, id="valid"),
+        pytest.param(None, [0], {}, id="missing"),
+        pytest.param(_ReplyError("WRONGTYPE synthetic"), [0], {}, id="wrong-type"),
+        pytest.param(UnicodeError(), [0], {}, id="undecodable"),
+        pytest.param(ConnectionError(), [], {("live", "ConnectionError"): 1}, id="transport"),
+    ],
+)
+def test_metrics_live_membership_reply_policy(runtime, monkeypatch, reply, live_clients, errors):
+    _, redis, _ = runtime
+    probe = _RedisRoundTrips(redis)
+    monkeypatch.setattr(_dispatcharr, "get_redis_client", lambda: probe)
+    del redis.sets[_LIVE_CLIENTS]
+    if isinstance(reply, Exception):
+        probe.failures[_LIVE_CLIENTS] = reply
+    elif reply is not None:
+        redis.sets[_LIVE_CLIENTS] = reply
+
+    stats = metrics.CollectorStats()
+    series = _collect(RuntimeConfig(include_user_stats=True), collectors=stats)
+    live = {"dispatcharr.stream.type": "live"}
+    assert _values(series, "stream.clients", **live) == live_clients
+    assert _values(series, "stream.transfer", **live) == ([] if errors else [1000])
+    assert _values(series, "stream.active", **{"dispatcharr.stream.type": "vod"}) == [1]
+    # The independent user wildcard read still sees both live hashes and the VOD hash.
+    assert _values(series, "user.active_streams", **{"user.name": "viewer-example"}) == [3]
+    assert stats.errors == errors
+
+
 def test_metrics_redis_pipeline_preserves_errors_and_recovers(runtime, monkeypatch):
     models, redis, _ = runtime
     (profile,) = models.M3UAccountProfile.objects

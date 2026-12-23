@@ -18,6 +18,7 @@ from . import (
     MetricBuffer,
     elapsed,
     integer,
+    is_absent_reply_error,
     mapping,
     number,
     read_batches,
@@ -239,7 +240,7 @@ class ProxyCollector:
         try:
             client_ids = self.redis.smembers(clients_key)
         except Exception as exc:
-            if not (isinstance(exc, UnicodeError) or str(exc).startswith("WRONGTYPE ")):
+            if not is_absent_reply_error(exc):
                 raise
             client_ids = set()
         rates: list[float] = []
