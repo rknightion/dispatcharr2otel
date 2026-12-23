@@ -7098,10 +7098,10 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Operations per second, not HTTP requests per second. A chunk and any HTTP retry count as the same operation.",
           "id": 76,
           "links": [],
-          "title": "Export attempts by signal and outcome",
+          "title": "Export operations by signal and outcome",
           "vizConfig": {
             "group": "timeseries",
             "kind": "VizConfig",
@@ -7196,10 +7196,10 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Counts a failed final outcome once. A successful retry does not count as a failed operation.",
           "id": 77,
           "links": [],
-          "title": "Failed export attempts (1h)",
+          "title": "Failed export operations (1h)",
           "vizConfig": {
             "group": "stat",
             "kind": "VizConfig",
@@ -7282,7 +7282,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Unacknowledged items may be retried and counted again. This does not measure permanent loss.",
           "id": 78,
           "links": [],
           "title": "Items that failed to export (1h)",
@@ -7355,7 +7355,7 @@
                       "kind": "DataQuery",
                       "spec": {
                         "expr": "sum by (otel_component_type, error_type) (increase({__name__=~\"otel_sdk_exporter_(metric_data_point|log|span)_exported_total\", job=\"$job\", error_type!=\"\"}[$__rate_interval]))",
-                        "legendFormat": "{{otel_component_type}} {{error_type}}",
+                        "legendFormat": "Items: {{otel_component_type}} {{error_type}}",
                         "instant": false,
                         "range": true
                       },
@@ -7376,7 +7376,7 @@
                       "kind": "DataQuery",
                       "spec": {
                         "expr": "sum by (dispatcharr_signal, dispatcharr_drop_reason) (increase(dispatcharr_otel_export_dropped_total{job=\"$job\"}[$__rate_interval]))",
-                        "legendFormat": "{{dispatcharr_signal}} {{dispatcharr_drop_reason}}",
+                        "legendFormat": "Bridge drains: {{dispatcharr_signal}} {{dispatcharr_drop_reason}}",
                         "instant": false,
                         "range": true
                       },
@@ -7389,10 +7389,10 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Item counts include unacknowledged items that may be retried. Bridge counts are saturated Redis drains, not dropped spans.",
           "id": 79,
           "links": [],
-          "title": "Lost telemetry by reason",
+          "title": "Failed-export items and bridge saturation",
           "vizConfig": {
             "group": "timeseries",
             "kind": "VizConfig",

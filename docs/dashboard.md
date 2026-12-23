@@ -34,7 +34,12 @@ Log panels also match `service_instance_id=~".+"`. Only the plugin's OTLP logs c
 - **Users and integrations**: per-user limits, sign-ins, playlist downloads, Stream Usage and Packet Slapper.
 - **Events and logs**: log volume, warnings, playback events and the raw log stream.
 - **Traces**: span rate, latency and errors from TraceQL metrics, and trace tables for playback, web requests, Celery and ingestion.
-- **Exporter health**: failed exports and the items they lost, export and collector duration, each collector's last success and errors, series count and Celery queues.
+- **Exporter health**: export operations, items that failed to export, trace bridge saturation, export and collector duration, each collector's last success and errors, series count and Celery queues.
+
+An export operation includes any HTTP retry. If the retry succeeds, the operation counts as a success.
+An item left unacknowledged can be counted again on a later retry, so item failures do not measure
+permanent loss. Read the bridge drain series separately: it counts times the Redis trace bridge drain
+hit its limit, not the number of spans dropped.
 
 ![Streams and clients tab](images/dashboard-streams.png)
 

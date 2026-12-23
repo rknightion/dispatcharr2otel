@@ -1169,8 +1169,8 @@ t_ingest = traces(
 # Exporter health
 # ---------------------------------------------------------------------------
 
-x_batches = ts(
-    "Export attempts by signal and outcome",
+x_operations = ts(
+    "Export operations by signal and outcome",
     [
         q(
             f"sum by (otel_component_type, error_type) (rate(otel_sdk_exporter_operation_duration_seconds_count{{{SEL}}}[$__rate_interval]))",
@@ -1178,35 +1178,39 @@ x_batches = ts(
         )
     ],
     unit="ops",
+    description="Operations per second, not HTTP requests per second. A chunk and any HTTP retry count as the same operation.",
 )
-x_fail = stat(
-    "Failed export attempts (1h)",
+x_failed_operations = stat(
+    "Failed export operations (1h)",
     f'sum(increase(otel_sdk_exporter_operation_duration_seconds_count{{{SEL}, error_type!=""}}[1h])) or vector(0)',
     steps=RED0,
     colormode="background",
     decimals=0,
+    description="Counts a failed final outcome once. A successful retry does not count as a failed operation.",
 )
-EXPORTED = f'{{__name__=~"otel_sdk_exporter_(metric_data_point|log|span)_exported_total", {SEL}, error_type!=""}}'
-x_drop = stat(
+FAILED_ITEMS = f'{{__name__=~"otel_sdk_exporter_(metric_data_point|log|span)_exported_total", {SEL}, error_type!=""}}'
+x_failed_items = stat(
     "Items that failed to export (1h)",
-    sum0(f"increase({EXPORTED}[1h])"),
+    sum0(f"increase({FAILED_ITEMS}[1h])"),
     steps=RED0,
     colormode="background",
     decimals=0,
+    description="Unacknowledged items may be retried and counted again. This does not measure permanent loss.",
 )
-x_dropts = ts(
-    "Lost telemetry by reason",
+x_items_and_bridge = ts(
+    "Failed-export items and bridge saturation",
     [
         q(
-            f"sum by (otel_component_type, error_type) (increase({EXPORTED}[$__rate_interval]))",
-            "{{otel_component_type}} {{error_type}}",
+            f"sum by (otel_component_type, error_type) (increase({FAILED_ITEMS}[$__rate_interval]))",
+            "Items: {{otel_component_type}} {{error_type}}",
         ),
         q(
             f"sum by (dispatcharr_signal, dispatcharr_drop_reason) (increase(dispatcharr_otel_export_dropped_total{{{SEL}}}[$__rate_interval]))",
-            "{{dispatcharr_signal}} {{dispatcharr_drop_reason}}",
+            "Bridge drains: {{dispatcharr_signal}} {{dispatcharr_drop_reason}}",
         ),
     ],
     bars=True,
+    description="Item counts include unacknowledged items that may be retried. Bridge counts are saturated Redis drains, not dropped spans.",
 )
 x_dur = ts(
     "Mean export duration",
@@ -1407,12 +1411,25 @@ TABS = [
     tab(
         "Exporter health",
         [
-            row("", [(4, [(x_fail, 6), (x_drop, 6), (x_series, 6), (dup(o_up), 6)])]),
+            row(
+                "",
+                [
+                    (
+                        4,
+                        [
+                            (x_failed_operations, 6),
+                            (x_failed_items, 6),
+                            (x_series, 6),
+                            (dup(o_up), 6),
+                        ],
+                    )
+                ],
+            ),
             row(
                 "Export pipeline",
                 [
-                    (8, [(x_batches, 12), (x_dur, 12)]),
-                    (8, [(x_dropts, 12), (x_coll, 12)]),
+                    (8, [(x_operations, 12), (x_dur, 12)]),
+                    (8, [(x_items_and_bridge, 12), (x_coll, 12)]),
                     (8, [(x_age, 12), (x_errors, 12)]),
                     (8, [(x_celery, 24)]),
                 ],
