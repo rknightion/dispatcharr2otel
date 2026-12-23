@@ -12,7 +12,7 @@ from uuid import UUID
 
 import pytest
 
-from dispatcharr2otel import _dispatcharr
+from dispatcharr2otel import _dispatcharr, otlp
 from dispatcharr2otel.config import RuntimeConfig
 from dispatcharr2otel.identity import ClientIdentityResolver
 from dispatcharr2otel.otlp import (
@@ -343,6 +343,30 @@ def _values(series, name, **labels):
         for dp in series[name].datapoints
         if all(dict(dp.attributes).get(key) == value for key, value in labels.items())
     ]
+
+
+def test_oversized_log_is_counted_once_per_export_operation(runtime, monkeypatch):
+    def forbid_http(*args, **kwargs):
+        pytest.fail("Neither the oversized record nor its unsent suffix should reach HTTP")
+
+    monkeypatch.setattr(otlp, "MAX_PROTOBUF_BYTES", 512)
+    monkeypatch.setattr(otlp.request, "build_opener", forbid_http)
+    exporter = otlp.OtlpHttpExporter(RuntimeConfig(otlp_endpoint="https://receiver.example"))
+    small = otlp.LogRecordData(20, 9, "INFO", "synthetic log", ())
+    records = [replace(small, body="a" * 1024), small]
+    stop = Event()
+    acknowledged: list[int] = []
+
+    for count in (1, 2):
+        assert not exporter.export_logs(records, stop, on_chunk_ack=acknowledged.append)
+        assert acknowledged == []
+        emitted = _collect(stats=exporter.stats_snapshot())
+        assert [
+            (dict(point.attributes).get("error.type"), point.value)
+            for metric in emitted.values()
+            if metric.name == "otel.sdk.exporter.log.exported"
+            for point in metric.datapoints
+        ] == [("oversized", count)]
 
 
 def test_inventory_counts_connection_pool_label_types_and_queues(runtime):
