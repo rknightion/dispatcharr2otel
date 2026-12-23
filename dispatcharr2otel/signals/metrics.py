@@ -186,20 +186,20 @@ def collect_metrics(
     own = MetricBuffer(now)
     series: dict[str, MetricSeries] = {}
 
-    def run(name: str, collect: Callable[[MetricBuffer], None]) -> None:
+    def run(name: str, collect: Callable[[MetricBuffer], Exception | None]) -> None:
         if stop_event.is_set():
             return
         out = MetricBuffer(now)
         started = time.monotonic()
-        error_type = ""
         try:
-            collect(out)
+            # A returned error allows usable samples through; a raised error discards the buffer.
+            failure = collect(out)
         except Exception as exc:  # noqa: BLE001 - one unavailable collector must not stop siblings.
-            error_type = collector_stats.error(name, exc)
-            _LOG.warning("Dispatcharr metrics collector unavailable: %s", name)
+            failure = exc
         else:
             if not stop_event.is_set():
-                collector_stats.last_success[name] = time.time()
+                if failure is None:
+                    collector_stats.last_success[name] = time.time()
                 for item in out.series():
                     prior = series.get(item.name)
                     series[item.name] = (
@@ -207,10 +207,11 @@ def collect_metrics(
                         if prior is None
                         else replace(prior, datapoints=prior.datapoints + item.datapoints)
                     )
-        finally:
-            observe_duration(
-                collector_stats.durations, (name, error_type), time.monotonic() - started
-            )
+        error_type = ""
+        if failure is not None:
+            error_type = collector_stats.error(name, failure)
+            _LOG.warning("Dispatcharr metrics collector unavailable: %s", name)
+        observe_duration(collector_stats.durations, (name, error_type), time.monotonic() - started)
 
     def orm(name: str, collect: Callable[[MetricBuffer, Models], None]) -> None:
         def snapshot(out: MetricBuffer) -> None:
@@ -228,10 +229,12 @@ def collect_metrics(
         )
 
     run("instance", instance)
+    redis_error = None
     try:
         redis = _dispatcharr.get_redis_client() if not stop_event.is_set() else None
-    except Exception:  # noqa: BLE001 - database-only collectors still work without Redis.
+    except Exception as exc:  # noqa: BLE001 - database-only collectors still work without Redis.
         _LOG.warning("Dispatcharr metrics Redis client unavailable")
+        redis_error = exc
         redis = None
 
     orm("channels", lambda out, models: inventory.collect_channels(out, models, config))
@@ -243,14 +246,24 @@ def collect_metrics(
     if config.include_plugin_stats:
         orm("plugins", inventory.collect_plugins)
     if config.include_user_stats:
-        active = None
-        if redis is not None and not stop_event.is_set():
-            try:
-                active = proxy.active_streams_by_user(redis, stop_event)
-            except Exception as exc:  # noqa: BLE001 - still report the user's configured limit.
-                collector_stats.error("users", exc)
-                _LOG.warning("Dispatcharr active stream counts by user unavailable")
-        orm("users", lambda out, models: inventory.collect_users(out, models, active))
+
+        def users(out: MetricBuffer) -> Exception | None:
+            active = None
+            failure = redis_error
+            if redis is None:
+                if failure is None:
+                    failure = ConnectionError()
+            else:
+                try:
+                    active = proxy.active_streams_by_user(redis, stop_event)
+                except Exception as exc:  # noqa: BLE001 - keep independent ORM samples.
+                    failure = exc
+            if not stop_event.is_set():
+                with inventory.orm_models() as models:
+                    inventory.collect_users(out, models, active)
+            return failure
+
+        run("users", users)
     if redis is not None:
         run("celery", lambda out: inventory.collect_celery(out, redis))
         for name, collect in (
