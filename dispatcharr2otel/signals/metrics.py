@@ -240,7 +240,10 @@ def collect_metrics(
     orm("channels", lambda out, models: inventory.collect_channels(out, models, config))
     if config.include_m3u_stats:
         orm("m3u_accounts", lambda out, models: inventory.collect_accounts(out, models, config))
-        orm("m3u_profiles", lambda out, models: inventory.collect_profiles(out, models, redis))
+        orm(
+            "m3u_profiles",
+            lambda out, models: inventory.collect_profiles(out, models, redis, stop_event),
+        )
     if config.include_epg_stats:
         orm("epg", inventory.collect_epg)
     if config.include_plugin_stats:

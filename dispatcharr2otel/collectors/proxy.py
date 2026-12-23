@@ -14,7 +14,18 @@ from .._dispatcharr import Models, RedisClient
 from ..config import RuntimeConfig
 from ..identity import ClientIdentityResolver
 from ..otlp import Attributes, StopEvent
-from . import MetricBuffer, elapsed, integer, mapping, number, read_hash, rows, scan_keys, text
+from . import (
+    MetricBuffer,
+    elapsed,
+    integer,
+    mapping,
+    number,
+    read_batches,
+    read_hash,
+    rows,
+    scan_keys,
+    text,
+)
 
 _LIVE = sem.VALUE_DISPATCHARR_STREAM_TYPE_LIVE
 _VOD = sem.VALUE_DISPATCHARR_STREAM_TYPE_VOD
@@ -233,10 +244,11 @@ class ProxyCollector:
             client_ids = set()
         rates: list[float] = []
         client_count = 0
-        for client_id in sorted(cid for cid in client_ids if isinstance(cid, str) and cid):
-            if self.stop.is_set():
-                return False
-            client_data = read_hash(self.redis, f"{clients_key}:{client_id}")
+        clients = sorted(cid for cid in client_ids if isinstance(cid, str) and cid)
+        for client_id, raw in read_batches(
+            self.redis, "hgetall", clients, lambda cid: f"{clients_key}:{cid}", self.stop
+        ):
+            client_data = mapping(raw)
             if not client_data:
                 continue
             client_count += 1
@@ -258,8 +270,9 @@ class ProxyCollector:
                     current,
                 ),
             )
-        if not stream_id and (
-            not data or text(data.get(fields.STATE)) in {"stopped", "stopping", "error"}
+        if self.stop.is_set() or (
+            not stream_id
+            and (not data or text(data.get(fields.STATE)) in {"stopped", "stopping", "error"})
         ):
             return False
         profile_id = integer(data.get(fields.M3U_PROFILE))
@@ -317,10 +330,9 @@ class ProxyCollector:
     def vod(self) -> None:
         total = 0
         catalog: dict[tuple[str, UUID], Mapping[str, Any]] = {}
-        for key in sorted(scan_keys(self.redis, f"{_VOD_PREFIX}*", self.stop)):
-            if self.stop.is_set():
-                return
-            data = read_hash(self.redis, key)
+        keys = sorted(scan_keys(self.redis, f"{_VOD_PREFIX}*", self.stop))
+        for key, raw in read_batches(self.redis, "hgetall", keys, lambda key: key, self.stop):
+            data = mapping(raw)
             clients = integer(data.get("active_streams"))
             if not clients:
                 continue  # Idle/resumable session reservations do not count.

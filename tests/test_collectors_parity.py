@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
@@ -892,3 +894,212 @@ def test_legacy_proxy_prefix_uses_the_matching_redis_keys(runtime, monkeypatch):
         50,
         80,
     ]
+
+
+class _ReplyError(RuntimeError):
+    """A server error that redis-py can return in a pipeline result slot."""
+
+
+class _RedisRoundTrips:
+    def __init__(self, redis):
+        self.redis = redis
+        self.requests = []
+        self.failures = {}
+        self.before_request: Callable[[tuple[tuple[str, str], ...]], None] = lambda _: None
+
+    def scan_iter(self, *, match, count):
+        # This fake models a single SCAN page per iterator.
+        self.requests.append((("scan", match),))
+        yield from self.redis.scan_iter(match=match, count=count)
+
+    def __getattr__(self, command):
+        method = getattr(self.redis, command)
+
+        def direct(key):
+            self._record(((command, key),))
+            failure = self.failures.get(key)
+            if failure is not None:
+                raise failure
+            return method(key)
+
+        return direct
+
+    def _record(self, commands):
+        self.requests.append(commands)
+        self.before_request(commands)
+
+    @contextmanager
+    def open_pipeline(self, *, transaction):
+        assert transaction is False
+        queued = []
+
+        def execute(*, raise_on_error=True):
+            self._record(tuple(queued))
+            results = []
+            for command, key in queued:
+                failure = self.failures.get(key)
+                if failure is None:
+                    results.append(getattr(self.redis, command)(key))
+                elif not raise_on_error and isinstance(failure, _ReplyError):
+                    results.append(failure)
+                else:
+                    raise failure
+            return results
+
+        yield SimpleNamespace(
+            get=lambda key: queued.append(("get", key)),
+            hgetall=lambda key: queued.append(("hgetall", key)),
+            execute=execute,
+        )
+
+
+def _dispatcharr_series(config, *, stop=None, collectors=None):
+    return [
+        (name, series)
+        for name, series in _collect(config, stop=stop, collectors=collectors).items()
+        if series.name.startswith("dispatcharr.")
+    ]
+
+
+@pytest.mark.parametrize("prefix", ["live", "ts_proxy"])
+def test_metrics_redis_pipeline_reduces_round_trips(runtime, monkeypatch, prefix):
+    models, redis, _ = runtime
+    (profile,) = models.M3UAccountProfile.objects
+    models.M3UAccountProfile = _model(
+        *(SimpleNamespace(**{**vars(profile), "id": i, "name": f"Profile {i}"}) for i in range(70))
+    )
+    redis.values.update({f"profile_connections:{i}": str(i % 4) for i in range(0, 70, 2)})
+    redis.values["profile_connections:5"] = "invalid"
+    client_keys = [f"viewer-{i:02}" for i in range(69, -1, -1)]
+    redis.sets[_LIVE_CLIENTS].update(client_keys)
+    for index, viewer in enumerate(client_keys):
+        redis.hashes[f"{_LIVE_CLIENTS}:{viewer}"] = {"bytes_sent": str(index + 1), "user_id": "7"}
+        redis.hashes[f"vod_persistent_connection:session-{viewer}"] = {
+            "active_streams": "2",
+            "content_name": f"Film {index}",
+            "user_id": "7",
+        }
+    redis.hashes[f"{_LIVE_CLIENTS}:scan-only"] = {"user_id": "7"}
+    redis.hashes[f"timeshift:channel:{_CHANNEL}:clients:catchup"] = {"user_id": "7"}
+    redis.hashes = {
+        key.replace("live:", f"{prefix}:", 1): value for key, value in redis.hashes.items()
+    }
+    redis.sets = {key.replace("live:", f"{prefix}:", 1): value for key, value in redis.sets.items()}
+    metadata = replace(_dispatcharr.load_channel_metadata(), prefix=prefix)
+    monkeypatch.setattr(_dispatcharr, "load_channel_metadata", lambda: metadata)
+    probe = _RedisRoundTrips(redis)
+    monkeypatch.setattr(_dispatcharr, "get_redis_client", lambda: probe)
+
+    def collect(users):
+        probe.requests.clear()
+        series = _dispatcharr_series(RuntimeConfig(include_user_stats=users))
+        return series, tuple(probe.requests)
+
+    base, base_calls = collect(False)
+    base_users, base_user_calls = collect(True)
+    probe.pipeline = probe.open_pipeline
+    batched, batched_calls = collect(False)
+    batched_users, batched_user_calls = collect(True)
+    assert batched == base
+    assert batched_users == base_users
+    assert _values(dict(batched_users), "user.active_streams") == [145]
+    assert len(base_user_calls) - len(base_calls) == 151
+    assert len(batched_user_calls) - len(batched_calls) == 151
+    assert max(map(len, batched_user_calls)) <= 32, "Redis read window must remain bounded"
+    print(
+        f"{prefix}: Redis round trips without/with users: {len(base_calls)}/{len(base_user_calls)}"
+        f" -> {len(batched_calls)}/{len(batched_user_calls)}"
+    )
+    assert len(batched_calls) < len(base_calls) // 2, "Redis read waterfall was not reduced"
+    for key_prefix in ("profile_connections:", f"{prefix}:channel:", "vod_persistent_connection:"):
+        before, after = (
+            sum(any(key.startswith(key_prefix) for _, key in request) for request in calls)
+            for calls in (base_calls, batched_calls)
+        )
+        assert after < before // 2, f"Too many Redis trips for {key_prefix}"
+
+
+def test_metrics_redis_pipeline_preserves_errors_and_recovers(runtime, monkeypatch):
+    models, redis, _ = runtime
+    (profile,) = models.M3UAccountProfile.objects
+    models.M3UAccountProfile = _model(profile, SimpleNamespace(**{**vars(profile), "id": 5}))
+    probe = _RedisRoundTrips(redis)
+    monkeypatch.setattr(_dispatcharr, "get_redis_client", lambda: probe)
+    config = RuntimeConfig(include_user_stats=True)
+    for failures, unavailable in (
+        (
+            {
+                f"{_LIVE_CLIENTS}:example-one": _ReplyError("WRONGTYPE synthetic"),
+                "vod_persistent_connection:idle-session": UnicodeError(),
+            },
+            {},
+        ),
+        (
+            {
+                "profile_connections:5": _ReplyError("WRONGTYPE synthetic"),
+                "vod_persistent_connection:idle-session": _ReplyError("ERR synthetic"),
+            },
+            {
+                ("m3u_profiles", "_ReplyError"): 1,
+                ("vod", "_ReplyError"): 1,
+                ("users", "_ReplyError"): 1,
+            },
+        ),
+        (
+            {"vod_persistent_connection:idle-session": ConnectionError()},
+            {("vod", "ConnectionError"): 1, ("users", "ConnectionError"): 1},
+        ),
+        ({}, {}),
+    ):
+        probe.failures = failures
+        serial_stats = metrics.CollectorStats()
+        serial = _dispatcharr_series(config, collectors=serial_stats)
+        assert serial_stats.errors == unavailable
+        with monkeypatch.context() as patch:
+            patch.setattr(probe, "pipeline", probe.open_pipeline, raising=False)
+            batched_stats = metrics.CollectorStats()
+            assert _dispatcharr_series(config, collectors=batched_stats) == serial
+            assert batched_stats.errors == unavailable
+        series = dict(serial)
+        assert "user.info" in series  # The ORM half survives the user Redis error.
+        assert ("user.active_streams" in series) == (not unavailable)
+        assert _values(series, "stream.active", **{"dispatcharr.stream.type": "live"}) == [1]
+        assert _values(series, "stream.active", **{"dispatcharr.stream.type": "timeshift"}) == [1]
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["profile_connections:4", f"{_LIVE_CLIENTS}:example-two", "vod_persistent_connection:aaa"],
+    ids=["profiles", "last-live-client", "vod"],
+)
+def test_metrics_redis_pipeline_cancellation_does_not_start_another_request(
+    runtime, monkeypatch, target
+):
+    models, redis, _ = runtime
+    (profile,) = models.M3UAccountProfile.objects
+    models.M3UAccountProfile = _model(profile, SimpleNamespace(**{**vars(profile), "id": 5}))
+    redis.hashes["vod_persistent_connection:aaa"] = {"active_streams": "1"}
+    for index in range(70):
+        redis.hashes[f"vod_persistent_connection:session-{index}"] = {"active_streams": "1"}
+    probe = _RedisRoundTrips(redis)
+    probe.pipeline = probe.open_pipeline
+    monkeypatch.setattr(_dispatcharr, "get_redis_client", lambda: probe)
+    stop = Event()
+    last_request = 0
+
+    def cancel(commands):
+        nonlocal last_request
+        if not stop.is_set() and any(key == target for _, key in commands):
+            last_request = len(probe.requests)
+            stop.set()
+
+    probe.before_request = cancel
+    result = _collect(stop=stop)
+    assert stop.is_set()
+    assert len(probe.requests) == last_request, "Redis contacted after cancellation"
+    assert ("m3u.profile.connections" in result) == (target != "profile_connections:4")
+    if target.startswith("vod_"):
+        assert [point.value for point in result["stream.active"].datapoints] == [1]
+        assert _values(result, "stream.active", **{"dispatcharr.stream.type": "live"}) == [1]
+    else:
+        assert "stream.active" not in result
