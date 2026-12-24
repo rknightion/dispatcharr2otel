@@ -27,6 +27,19 @@ _HOST_ERROR = "synthetic-host-error-canary"
 _STAMP = datetime(2026, 1, 1, tzinfo=UTC)
 _CHANNEL = "7f28081a-87a8-4eae-8d42-1eebbffe4320"
 _FILE_LINE = f"2026-01-01 00:00:00,000 INFO example file-record {_SOURCE}\n".encode()
+_BRIDGE_ENVELOPE = json.dumps(
+    {
+        "trace_id_hex": "12" * 16,
+        "span_id_hex": "23" * 8,
+        "parent_span_id_hex": "",
+        "name": "dispatcharr.django.request",
+        "kind": 2,
+        "start_ns": 1,
+        "end_ns": 2,
+        "status_code": 0,
+        "attributes": {"http.request.method": "GET", "url.path": "/api/channels/"},
+    }
+)
 _Target = Callable[[StopEvent], None]
 
 
@@ -246,7 +259,7 @@ def test_reacquire_ignores_a_stale_host_target_and_reserves_one_service(
 ) -> None:
     instance = Plugin()
     context = host.context()
-    host.settings.update(enable_inprocess_traces=True, enable_logs=False, enable_traces=False)
+    host.settings.update(enable_inprocess_traces=True, enable_logs=False, enable_traces=True)
     instance.on_leader_acquired(context)
     instance.on_leader_acquired(context)
     (stale,) = host.targets
@@ -367,23 +380,8 @@ def test_file_and_event_acks_keep_independent_durable_progress_and_only_retry_re
 def test_bridge_retains_destructive_drain_on_failure_and_refreshes_only_on_cadence(
     host: _Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    host.settings.update(enable_inprocess_traces=True, enable_logs=False, enable_traces=False)
-    host.redis.envelopes = [
-        json.dumps(
-            {
-                "trace_id_hex": "12" * 16,
-                "span_id_hex": "23" * 8,
-                "parent_span_id_hex": "",
-                "name": "dispatcharr.django.request",
-                "kind": 2,
-                "start_ns": 1,
-                "end_ns": 2,
-                "status_code": 0,
-                "attributes": {"http.request.method": "GET", "url.path": "/api/channels/"},
-            }
-        ),
-        *(["null"] * 4095),
-    ]
+    host.settings.update(enable_inprocess_traces=True, enable_logs=False, enable_traces=True)
+    host.redis.envelopes = [_BRIDGE_ENVELOPE, *(["null"] * 4095)]
     host.receiver.statuses.extend([500, 204])
     instance = Plugin()
     instance.on_leader_acquired(host.context())
@@ -407,11 +405,66 @@ def test_bridge_retains_destructive_drain_on_failure_and_refreshes_only_on_caden
         assert host.redis.operations == [("set", 60)] * 2
         assert host.receiver.signals == ["traces", "traces", "metrics"]
         assert b"redis_overflow" in host.receiver.received[2][1]
-        assert host.cursors() == (None, 0, None)  # A bridge ACK is not an event ACK.
+        assert host.cursors() == (None, 0, 0)  # A bridge ACK is not an event ACK.
 
     _drive(target, monkeypatch, failed, delivered, drain_again, refreshed)
     instance.stop(host.context())
     assert host.redis.flag is None and host.redis.operations[-1] == ("delete", None)
+
+
+def test_disabling_traces_stops_inprocess_capture_and_export(
+    host: _Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.settings.update(enable_inprocess_traces=True, enable_logs=False, enable_traces=False)
+    host.redis.flag = "1"
+    host.redis.envelopes = [_BRIDGE_ENVELOPE]
+    instance = Plugin()
+    instance.on_leader_acquired(host.context())
+    (target,) = host.targets
+    try:
+        _drive(target, monkeypatch, lambda: None)
+        assert host.receiver.signals == []
+        assert host.redis.flag is None
+        assert host.redis.drained == 0
+        assert host.redis.operations == [("delete", None)]
+    finally:
+        instance.stop(host.context())
+
+
+def test_disabling_traces_discards_pending_bridge_spans(
+    host: _Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.settings.update(enable_inprocess_traces=True, enable_logs=False, enable_traces=True)
+    host.redis.envelopes = [_BRIDGE_ENVELOPE]
+    host.receiver.statuses.append(500)
+    instance = Plugin()
+    instance.on_leader_acquired(host.context())
+    (target,) = host.targets
+    observed: list[tuple[list[str], str | None, int]] = []
+
+    def failed_export() -> None:
+        observed.append((list(host.receiver.signals), host.redis.flag, host.redis.drained))
+        host.settings["enable_traces"] = False
+        host.redis.envelopes = [_BRIDGE_ENVELOPE]
+
+    def traces_disabled() -> None:
+        observed.append((list(host.receiver.signals), host.redis.flag, host.redis.drained))
+        host.redis.envelopes.clear()
+        host.settings["enable_traces"] = True
+
+    def reenabled() -> None:
+        observed.append((list(host.receiver.signals), host.redis.flag, host.redis.drained))
+
+    try:
+        _drive(target, monkeypatch, failed_export, traces_disabled, reenabled)
+    finally:
+        instance.stop(host.context())
+
+    assert observed == [
+        (["traces"], "1", 1),
+        (["traces"], None, 1),
+        (["traces"], "1", 2),
+    ]
 
 
 def test_traces_only_keeps_event_cursor_until_trace_ack(
