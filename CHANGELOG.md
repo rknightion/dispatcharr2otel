@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.2](https://github.com/rknightion/dispatcharr2otel/compare/v1.0.1...v1.0.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **plugin:** gate in-process trace capture and bridge export on enable_traces ([#150](https://github.com/rknightion/dispatcharr2otel/issues/150)) ([4ae67ad](https://github.com/rknightion/dispatcharr2otel/commit/4ae67ad193e376d767d411c639c04033a955b722))
+
 ## [1.0.1](https://github.com/rknightion/dispatcharr2otel/compare/v1.0.0...v1.0.1) (2026-12-23)
 
 
