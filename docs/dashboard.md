@@ -52,7 +52,7 @@ An empty panel usually means the source data does not exist, not that the plugin
 - Frames per second and buffering speed need a stream profile that runs FFmpeg, because Dispatcharr reports them only from FFmpeg's output.
 - Profile expiry appears only when the provider reports one.
 - Stream Usage and Packet Slapper panels need those plugins installed with their publishing settings on, and `include_integration_stream_usage` or `include_integration_packet_slapper` on here.
-- Event-derived trace panels need `enable_traces`. The web request and Celery tables need `enable_inprocess_traces`.
+- Event-derived trace panels need `enable_traces`. The web request and Celery tables need both `enable_traces` and `enable_inprocess_traces`.
 
 ![Users and integrations tab](images/dashboard-integrations.png)
 
