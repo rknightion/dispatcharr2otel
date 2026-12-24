@@ -166,7 +166,7 @@ class _LeaderService:
                 self.correlator = traces.TraceCorrelator(
                     self.state.instance_id, monotonic_now=monotonic()
                 )
-            if not config.enable_inprocess_traces:
+            if not (config.enable_traces and config.enable_inprocess_traces):
                 self.bridge.pending = ()
         self.config = config
         self.exporter.update_config(
@@ -177,7 +177,11 @@ class _LeaderService:
         )
 
     def _refresh_flag(self, now: float) -> None:
-        enable = self.config.enable_inprocess_traces and self.config.validation_error is None
+        enable = (
+            self.config.enable_traces
+            and self.config.enable_inprocess_traces
+            and self.config.validation_error is None
+        )
         if now < self.next_flag and self.flag is enable:
             return
         client = self.generation.redis
@@ -258,7 +262,7 @@ class _LeaderService:
             self.event_logs = None
 
     def _bridge_tick(self) -> None:
-        if self.config.enable_inprocess_traces:
+        if self.config.enable_traces and self.config.enable_inprocess_traces:
             if not self.bridge.pending:
                 if self.stop.is_set():
                     return
