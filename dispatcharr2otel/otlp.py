@@ -447,7 +447,7 @@ class ExporterStats:
     operations: tuple[ExportOperationStats, ...] = ()
     dropped: tuple[ExportDropStats, ...] = ()
     exported: tuple[ExportItemStats, ...] = ()
-    auth_paused: bool = False
+    auth_paused: bool = False  # At least one signal is paused.
     rejected_items: int = 0
     oversized_items: int = 0
 
@@ -774,7 +774,7 @@ class OtlpHttpExporter:
         self._config = config
         self._resource_attrs = resource_attrs
         self._opener: request.OpenerDirector | None = None
-        self._auth_paused = False
+        self._auth_paused_signals: set[Signal] = set()
         self._deferred: dict[Signal, tuple[float, DropReason]] = {}
         self._started = time.time_ns()
         self._operations: dict[tuple[Signal, str], tuple[tuple[int, ...], float]] = {}
@@ -787,9 +787,9 @@ class OtlpHttpExporter:
         self._delivery = {signal: ExportSignalStatus() for signal in SIGNALS}
 
     def update_config(self, config: RuntimeConfig, resource_attrs: Attributes) -> None:
-        """Replace settings and resource; only a settings change clears auth pause."""
+        """Replace settings and resource; only a settings change clears auth pauses."""
         if config != self._config:
-            self._auth_paused = False
+            self._auth_paused_signals.clear()
             # New settings deserve a fresh verdict, such as a second wrong credential.
             self._failure_logged.clear()
             self._opener = None
@@ -815,14 +815,14 @@ class OtlpHttpExporter:
                 ExportItemStats(signal, count, error_type)
                 for (signal, error_type), count in sorted(self._exported.items())
             ),
-            self._auth_paused,
+            bool(self._auth_paused_signals),
             self._rejected,
             self._oversized,
         )
 
     def delivery_snapshot(self) -> tuple[bool, dict[Signal, ExportSignalStatus]]:
-        """Return the current auth pause and last completed attempts for the leader to publish."""
-        return self._auth_paused, self._delivery.copy()
+        """Return whether any signal is paused and the last completed delivery attempts."""
+        return bool(self._auth_paused_signals), self._delivery.copy()
 
     def export_metrics(self, series: Sequence[MetricSeries], stop_event: StopEvent) -> bool:
         """Return True only if all datapoints were acknowledged."""
@@ -900,7 +900,7 @@ class OtlpHttpExporter:
             return True
         if self._validation_error(signal) or stop_event.is_set():
             return False
-        if self._auth_paused:
+        if signal in self._auth_paused_signals:
             self._drop(signal, "http_4xx", count)
             return False
         if deferred := self._deferred.get(signal):
@@ -982,7 +982,7 @@ class OtlpHttpExporter:
         self._failure_logged[(signal, key)] = now
         self._unrecovered.add(signal)
         if result.status in (401, 403):
-            message += "; exports are paused until the OTLP settings change"
+            message += "; this signal is paused until the OTLP settings change"
         _LOG.warning("OTLP %s export failed: %s", signal, message)
 
     def _send(
@@ -1034,7 +1034,7 @@ class OtlpHttpExporter:
             if result.ok and deadline is not None and finished >= deadline:
                 result = _Attempt(reason="timeout")
             if result.status in (401, 403):
-                self._auth_paused = True
+                self._auth_paused_signals.add(signal)
             if result.retry_after > 0 and result.reason is not None:
                 # Remember backpressure even on the last attempt, without extending the wait.
                 self._deferred[signal] = (finished + result.retry_after, result.reason)

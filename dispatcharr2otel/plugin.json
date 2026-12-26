@@ -397,7 +397,7 @@
     {
       "id": "exporter_status",
       "label": "OTLP Exporter Status",
-      "description": "Show the leader's last delivery attempts and whether exports are paused after an authentication failure.",
+      "description": "Show the leader's last delivery attempts and whether any signal is paused after an authentication failure.",
       "button_label": "View Status",
       "button_variant": "outline",
       "button_color": "blue"

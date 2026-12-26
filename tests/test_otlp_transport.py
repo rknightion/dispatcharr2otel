@@ -656,7 +656,7 @@ def test_export_failures_are_logged_with_their_cause_once_per_window(
             logging.WARNING,
             (
                 "OTLP traces export failed: HTTP 401, the receiver rejected the credentials;"
-                " exports are paused until the OTLP settings change"
+                " this signal is paused until the OTLP settings change"
             ),
         ),
     ]
@@ -693,7 +693,7 @@ def test_export_failure_logging_keys_on_cause_and_skips_retries_and_shutdown(
     assert [record.getMessage() for record in caplog.records[1:]] == [
         (
             "OTLP metrics export failed: HTTP 401, the receiver rejected the credentials;"
-            " exports are paused until the OTLP settings change"
+            " this signal is paused until the OTLP settings change"
         )
     ] * 2
 
