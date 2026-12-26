@@ -192,57 +192,27 @@ class _Redis:
         return _Pipeline(self)
 
 
-class _Pipeline:
-    """Queue operations until EXEC, as redis-py does under MULTI."""
-
+class _Pipeline(live_check_fixtures.Pipeline):
     def __init__(self, redis):
+        super().__init__({INPROC_SPANS_KEY: redis.spans})
         self.redis = redis
-        self.commands = []
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        self.commands.clear()
-
-    def __getattr__(self, command):
-        def enqueue(*args):
-            self.commands.append((command, args))
-            return self
-
-        return enqueue
 
     def execute(self):
         if self.redis.failed:
             raise RuntimeError("CANARY_REDIS_ERROR")
         self.redis.transactions.append(tuple(command for command, _ in self.commands))
-        result = []
-        for command, args in self.commands:
-            name, *values = args
-            if command == "exists":
-                result.append(int(name in self.redis.metadata))
-                continue
-            assert name == INPROC_SPANS_KEY
-            match command:
-                case "rpush":
-                    self.redis.spans.extend(values)
-                    result.append(len(self.redis.spans))
-                case "ltrim" | "lrange":
-                    start, end = values
-                    selected = self.redis.spans[start : None if end == -1 else end + 1]
-                    if command == "ltrim":
-                        self.redis.spans[:] = selected
-                        result.append(True)
-                    else:
-                        result.append(selected)
-                case "llen":
-                    result.append(len(self.redis.spans))
-                case "expire":
-                    (self.redis.span_ttl,) = values
-                    result.append(True)
-                case _:
-                    pytest.fail(f"Unexpected Redis command: {command}")
-        return result
+        return super().execute()
+
+    def run_command(self, command, key, *args):
+        if command == "exists":
+            return int(key in self.redis.metadata)
+        assert key == INPROC_SPANS_KEY
+        if command == "expire":
+            (self.redis.span_ttl,) = args
+        try:
+            return super().run_command(command, key, *args)
+        except ValueError:
+            pytest.fail(f"Unexpected Redis command: {command}")
 
 
 def test_reconciliation_waits_60_seconds_and_never_confuses_redis_failure_with_absence(monkeypatch):
@@ -269,21 +239,6 @@ def test_reconciliation_waits_60_seconds_and_never_confuses_redis_failure_with_a
     assert dict(handed_off.attributes)[_CLOSE_REASON] == "leader_handoff"
 
 
-class _Signal:
-    def __init__(self):
-        self.receivers = {}
-
-    def connect(self, receiver, *, dispatch_uid, weak):
-        self.receivers.setdefault(dispatch_uid, receiver)
-
-    def disconnect(self, *, dispatch_uid):
-        return self.receivers.pop(dispatch_uid, None) is not None
-
-    def send(self, **kwargs):
-        for receiver in tuple(self.receivers.values()):
-            receiver(**kwargs)
-
-
 def test_wire_signal_keeps_the_first_receiver_for_a_dispatch_uid():
     signal = live_check_fixtures.Signal()
     calls = []
@@ -302,7 +257,7 @@ def worker():
         monotonic_clock=lambda: clock.seconds,
         wall_clock=lambda: clock.time_ns,
     )
-    signals = {name: _Signal() for name in _SIGNALS}
+    signals = {name: live_check_fixtures.Signal() for name in _SIGNALS}
     try:
         assert all(not signal.receivers for signal in signals.values())
         assert hooks.start(signals=signals)

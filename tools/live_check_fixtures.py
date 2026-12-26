@@ -41,11 +41,12 @@ class Rows:
 
     def filter(self, **fields):
         fields.pop("custom_properties__xc_password__isnull", None)
-        high = fields.pop("id__gt", 0)
+        high = fields.pop("id__gt", None)
         return Rows(
             row
             for row in self
-            if getattr(row, "id", 1) > high and all(getattr(row, k) == v for k, v in fields.items())
+            if (high is None or row.id > high)
+            and all(getattr(row, k) == v for k, v in fields.items())
         )
 
     def exclude(self, **fields):
@@ -54,11 +55,13 @@ class Rows:
             for row in self
             if not any(
                 (
-                    row.m3u_account.name.lower()
+                    str(getattr(getattr(row, "m3u_account", None), "name", "")).casefold()
                     if key == "m3u_account__name__iexact"
-                    else getattr(row, key.removesuffix("__iexact"), None)
+                    else str(getattr(row, key.removesuffix("__iexact"), "")).casefold()
+                    if key.endswith("__iexact")
+                    else getattr(row, key, None)
                 )
-                == value
+                == (value.casefold() if key.endswith("__iexact") else value)
                 for key, value in fields.items()
             )
         )
@@ -79,7 +82,7 @@ class Rows:
         return [{key: getattr(row, key) for key in fields} for row in self]
 
 
-def _model(*rows):
+def model(*rows):
     return Row(objects=Rows(rows))
 
 
@@ -132,13 +135,13 @@ def models():
         catchup_days=2,
     )
     return Row(
-        Channel=_model(channel),
-        ChannelGroup=_model(group),
-        ChannelStream=_model(
+        Channel=model(channel),
+        ChannelGroup=model(group),
+        ChannelStream=model(
             Row(channel_id=1, stream_id=2, order=0), Row(channel_id=1, stream_id=3, order=1)
         ),
-        M3UAccount=_model(account),
-        M3UAccountProfile=_model(
+        M3UAccount=model(account),
+        M3UAccountProfile=model(
             Row(
                 id=4,
                 name="Example Profile",
@@ -147,10 +150,10 @@ def models():
                 custom_properties={"user_info": {"exp_date": str(NOW + 1000)}},
             )
         ),
-        EPGSource=_model(
+        EPGSource=model(
             Row(name="Example EPG", source_type="xmltv", status="idle", is_active=True, priority=1)
         ),
-        User=_model(
+        User=model(
             Row(
                 id=7,
                 username="example-viewer",
@@ -160,11 +163,11 @@ def models():
                 is_active=True,
             )
         ),
-        PluginConfig=_model(Row(key="example-plugin", version="1.0.0", enabled=True)),
-        PluginRepo=_model(Row(name="Example Repo", last_fetched=STAMP)),
-        Movie=_model(Row(uuid=CONTENT, custom_properties={"video": {"codec_name": "hevc"}})),
-        Episode=_model(),
-        SystemEvent=_model(
+        PluginConfig=model(Row(key="example-plugin", version="1.0.0", enabled=True)),
+        PluginRepo=model(Row(name="Example Repo", last_fetched=STAMP)),
+        Movie=model(Row(uuid=CONTENT, custom_properties={"video": {"codec_name": "hevc"}})),
+        Episode=model(),
+        SystemEvent=model(
             *(
                 Row(
                     id=i,
@@ -337,6 +340,8 @@ class Redis:
 
 
 class Pipeline:
+    """Queue operations until EXEC, as redis-py does under MULTI."""
+
     def __init__(self, lists):
         self.lists = lists
         self.commands = []
@@ -355,28 +360,27 @@ class Pipeline:
         return enqueue
 
     def execute(self):
-        results = []
-        for command, (key, *args) in self.commands:
-            items = self.lists.setdefault(key, [])
-            match command:
-                case "rpush":
-                    items.extend(args)
-                    results.append(len(items))
-                case "lrange" | "ltrim":
-                    first, last = args
-                    selected = items[first : last + 1 if last != -1 else None]
-                    if command == "ltrim":
-                        items[:] = selected
-                        results.append(True)
-                    else:
-                        results.append(selected)
-                case "llen":
-                    results.append(len(items))
-                case "expire":
-                    results.append(True)
-                case _:
-                    raise ValueError(f"Unexpected Redis command {command}")
-        return results
+        return [self.run_command(command, *args) for command, args in self.commands]
+
+    def run_command(self, command, key, *args):
+        items = self.lists.setdefault(key, [])
+        match command:
+            case "rpush":
+                items.extend(args)
+                return len(items)
+            case "lrange" | "ltrim":
+                first, last = args
+                selected = items[first : last + 1 if last != -1 else None]
+                if command == "ltrim":
+                    items[:] = selected
+                    return True
+                return selected
+            case "llen":
+                return len(items)
+            case "expire":
+                return True
+            case _:
+                raise ValueError(f"Unexpected Redis command {command}")
 
 
 class Signal:
@@ -384,11 +388,11 @@ class Signal:
         self.receivers = {}
 
     def connect(self, receiver, *, dispatch_uid, weak):
-        self.receivers[dispatch_uid] = receiver
+        self.receivers.setdefault(dispatch_uid, receiver)
 
     def disconnect(self, *, dispatch_uid):
         return self.receivers.pop(dispatch_uid, None) is not None
 
     def send(self, **kwargs):
-        for receiver in self.receivers.values():
+        for receiver in tuple(self.receivers.values()):
             receiver(**kwargs)

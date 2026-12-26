@@ -24,6 +24,7 @@ from dispatcharr2otel.otlp import (
     ExportOperationStats,
 )
 from dispatcharr2otel.signals import metrics
+from tools.live_check_fixtures import FIELDS, Rows, model
 
 _NOW = 2_000_000
 _CHANNEL = UUID("00000000-0000-4000-8000-000000000001")
@@ -35,62 +36,6 @@ _VOD = "vod_persistent_connection:vod_123456789_2345"
 _TS_ID = "timeshift-example-session"
 _PACKET = "packet_slapper:prometheus:latest"
 _USAGE = "stream_usage:prometheus:latest"
-
-
-class _Rows:
-    def __init__(self, rows):
-        self._rows = tuple(rows)
-
-    def __iter__(self):
-        return iter(self._rows)
-
-    def __len__(self):
-        return len(self._rows)
-
-    def all(self):
-        return self
-
-    def count(self):
-        return len(self._rows)
-
-    def first(self):
-        return next(iter(self), None)
-
-    def iterator(self):
-        return iter(self)
-
-    def select_related(self, *_):
-        return self
-
-    def filter(self, **fields):
-        fields.pop("custom_properties__xc_password__isnull", None)
-        return _Rows(row for row in self if all(getattr(row, k) == v for k, v in fields.items()))
-
-    def exclude(self, **fields):
-        return _Rows(
-            row
-            for row in self
-            if not any(
-                (
-                    getattr(row.m3u_account, "name", "").lower() == value
-                    if key == "m3u_account__name__iexact"
-                    else getattr(row, key.removesuffix("__iexact"), None) == value
-                )
-                for key, value in fields.items()
-            )
-        )
-
-    def values_list(self, *fields, flat=False):
-        if flat:
-            return _Rows(getattr(row, fields[0]) for row in self)
-        return _Rows(tuple(getattr(row, key) for key in fields) for row in self)
-
-    def in_bulk(self, keys, *, field_name="id"):
-        return {getattr(row, field_name): row for row in self if getattr(row, field_name) in keys}
-
-
-def _model(*rows):
-    return SimpleNamespace(objects=_Rows(rows))
 
 
 class _Redis:
@@ -186,7 +131,7 @@ def runtime(monkeypatch):
         account_type="XC",
         is_active=True,
         status="success",
-        streams=_Rows([None, None, None]),
+        streams=Rows([None, None, None]),
         server_url=_SOURCE,
     )
     profile = SimpleNamespace(
@@ -201,21 +146,21 @@ def runtime(monkeypatch):
         uuid=_CHANNEL,
         name="Example Channel",
         channel_number=12.5,
-        streams=_Rows([None, None]),
+        streams=Rows([None, None]),
         channel_group=group,
         catchup_days=3,
     )
     then = datetime.fromtimestamp(_NOW - 500, UTC)
-    model = SimpleNamespace(
-        M3UAccount=_model(account),
-        M3UAccountProfile=_model(profile),
-        Channel=_model(channel),
-        ChannelGroup=_model(group),
-        ChannelStream=_model(
+    models = SimpleNamespace(
+        M3UAccount=model(account),
+        M3UAccountProfile=model(profile),
+        Channel=model(channel),
+        ChannelGroup=model(group),
+        ChannelStream=model(
             SimpleNamespace(channel_id=21, stream_id=15, order=1),
             SimpleNamespace(channel_id=21, stream_id=14, order=0),
         ),
-        EPGSource=_model(
+        EPGSource=model(
             SimpleNamespace(
                 name="Example EPG",
                 source_type="xmltv",
@@ -225,7 +170,7 @@ def runtime(monkeypatch):
                 url=_SOURCE,
             )
         ),
-        User=_model(
+        User=model(
             SimpleNamespace(
                 id=7,
                 username="viewer-example",
@@ -235,9 +180,9 @@ def runtime(monkeypatch):
                 is_active=True,
             )
         ),
-        PluginConfig=_model(SimpleNamespace(key="example-plugin", version="1.2.3", enabled=True)),
-        PluginRepo=_model(SimpleNamespace(name="Example Repo", last_fetched=then, url=_SOURCE)),
-        Movie=_model(
+        PluginConfig=model(SimpleNamespace(key="example-plugin", version="1.2.3", enabled=True)),
+        PluginRepo=model(SimpleNamespace(name="Example Repo", last_fetched=then, url=_SOURCE)),
+        Movie=model(
             SimpleNamespace(
                 uuid=_CONTENT,
                 custom_properties={
@@ -246,32 +191,7 @@ def runtime(monkeypatch):
                 },
             )
         ),
-        Episode=_model(),
-    )
-    fields = SimpleNamespace(
-        **{
-            key.upper(): key
-            for key in (
-                "init_time",
-                "stream_id",
-                "state",
-                "m3u_profile",
-                "total_bytes",
-                "ffmpeg_speed",
-                "actual_fps",
-                "video_bitrate",
-                "ffmpeg_output_bitrate",
-                "video_codec",
-                "audio_codec",
-                "resolution",
-                "ip_address",
-                "user_agent",
-                "connected_at",
-                "bytes_sent",
-            )
-        },
-        AVG_RATE_KBPS="avg_rate_KBps",
-        CURRENT_RATE_KBPS="current_rate_KBps",
+        Episode=model(),
     )
     cleanup = []
     redis = _Redis()
@@ -309,17 +229,17 @@ def runtime(monkeypatch):
         ],
     }
     monkeypatch.setattr(metrics.time, "time_ns", lambda: _NOW * 1_000_000_000)
-    monkeypatch.setattr(_dispatcharr, "load_models", lambda: model)
+    monkeypatch.setattr(_dispatcharr, "load_models", lambda: models)
     monkeypatch.setattr(_dispatcharr, "close_old_connections", lambda: cleanup.append(True))
     monkeypatch.setattr(_dispatcharr, "dispatcharr_version", lambda: "0.34.1")
     monkeypatch.setattr(_dispatcharr, "get_redis_client", lambda: redis)
     monkeypatch.setattr(
-        _dispatcharr, "load_channel_metadata", lambda: _dispatcharr.ProxyMetadata("live", fields)
+        _dispatcharr, "load_channel_metadata", lambda: _dispatcharr.ProxyMetadata("live", FIELDS)
     )
     monkeypatch.setattr(
         _dispatcharr, "build_timeshift_stats_data", lambda _: {"timeshift_sessions": [catchup]}
     )
-    return model, redis, cleanup
+    return models, redis, cleanup
 
 
 def _collect(config=None, stats=None, stop=None, collectors=None):
@@ -1017,7 +937,7 @@ def _dispatcharr_series(config, *, stop=None, collectors=None):
 def test_metrics_redis_pipeline_reduces_round_trips(runtime, monkeypatch, prefix):
     models, redis, _ = runtime
     (profile,) = models.M3UAccountProfile.objects
-    models.M3UAccountProfile = _model(
+    models.M3UAccountProfile = model(
         *(SimpleNamespace(**{**vars(profile), "id": i, "name": f"Profile {i}"}) for i in range(70))
     )
     redis.values.update({f"profile_connections:{i}": str(i % 4) for i in range(0, 70, 2)})
@@ -1105,7 +1025,7 @@ def test_metrics_live_membership_reply_policy(runtime, monkeypatch, reply, live_
 def test_metrics_redis_pipeline_preserves_errors_and_recovers(runtime, monkeypatch):
     models, redis, _ = runtime
     (profile,) = models.M3UAccountProfile.objects
-    models.M3UAccountProfile = _model(profile, SimpleNamespace(**{**vars(profile), "id": 5}))
+    models.M3UAccountProfile = model(profile, SimpleNamespace(**{**vars(profile), "id": 5}))
     probe = _RedisRoundTrips(redis)
     monkeypatch.setattr(_dispatcharr, "get_redis_client", lambda: probe)
     config = RuntimeConfig(include_user_stats=True)
@@ -1160,7 +1080,7 @@ def test_metrics_redis_pipeline_cancellation_does_not_start_another_request(
 ):
     models, redis, _ = runtime
     (profile,) = models.M3UAccountProfile.objects
-    models.M3UAccountProfile = _model(profile, SimpleNamespace(**{**vars(profile), "id": 5}))
+    models.M3UAccountProfile = model(profile, SimpleNamespace(**{**vars(profile), "id": 5}))
     redis.hashes["vod_persistent_connection:aaa"] = {"active_streams": "1"}
     for index in range(70):
         redis.hashes[f"vod_persistent_connection:session-{index}"] = {"active_streams": "1"}
