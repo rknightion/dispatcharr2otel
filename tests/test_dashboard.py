@@ -59,6 +59,24 @@ def test_dashboard_queries_use_exported_metric_names() -> None:
     assert {p for p in patterns if not any(re.fullmatch(p, name) for name in exported)} == set()
 
 
+def test_profile_expiry_distinguishes_unknown_from_expired() -> None:
+    dashboard = json.loads(_DASHBOARD.read_text("utf-8"))
+    expiry = next(
+        element["spec"]
+        for element in dashboard["spec"]["elements"].values()
+        if element["spec"]["title"] == "Profile expiry"
+    )
+    field = expiry["vizConfig"]["spec"]["fieldConfig"]["defaults"]
+    value_mappings = {
+        value: result
+        for mapping in field["mappings"]
+        if mapping["type"] == "value"
+        for value, result in mapping["options"].items()
+    }
+    assert value_mappings.get("-1", {}).get("text") == "Unknown"
+    assert "0" not in value_mappings  # An expired profile still shows zero days.
+
+
 @pytest.mark.parametrize(
     ("panel_id", "title_terms", "description_terms"),
     [
