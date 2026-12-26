@@ -66,6 +66,13 @@ def load_models() -> Models:
     )
 
 
+def count_related(relation: str) -> Any:
+    """Build a Django aggregate without importing Django in standalone tooling."""
+    from django.db.models import Count  # ty: ignore[import-not-found]  # Dispatcharr only.
+
+    return Count(relation)
+
+
 def close_old_connections() -> None:
     """Release stale connections on the calling thread after ORM work."""
     from django.db import (  # ty: ignore[import-not-found]  # Django ships with Dispatcharr.

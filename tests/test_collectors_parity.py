@@ -25,7 +25,7 @@ from dispatcharr2otel.otlp import (
     ExportOperationStats,
 )
 from dispatcharr2otel.signals import metrics
-from tools.live_check_fixtures import FIELDS, Rows, model
+from tools.live_check_fixtures import FIELDS, Rows, count_related, model
 
 _NOW = 2_000_000
 _CHANNEL = UUID("00000000-0000-4000-8000-000000000001")
@@ -231,6 +231,7 @@ def runtime(monkeypatch):
     }
     monkeypatch.setattr(metrics.time, "time_ns", lambda: _NOW * 1_000_000_000)
     monkeypatch.setattr(_dispatcharr, "load_models", lambda: models)
+    monkeypatch.setattr(_dispatcharr, "count_related", count_related)
     monkeypatch.setattr(_dispatcharr, "close_old_connections", lambda: cleanup.append(True))
     monkeypatch.setattr(_dispatcharr, "dispatcharr_version", lambda: "0.34.1")
     monkeypatch.setattr(_dispatcharr, "get_redis_client", lambda: redis)
@@ -822,7 +823,7 @@ def test_user_collection_keeps_available_data_without_reporting_partial_success(
         return user_rows.filter(**fields)
 
     monkeypatch.setattr(redis, "scan", scan_page)
-    models.User.objects = SimpleNamespace(filter=filter_users)
+    models.User.objects = SimpleNamespace(filter=filter_users, in_bulk=user_rows.in_bulk)
     monkeypatch.setattr(_dispatcharr, "get_redis_client", client)
     monkeypatch.setattr(
         metrics,

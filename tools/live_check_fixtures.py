@@ -63,7 +63,18 @@ class Rows:
             row
             for row in self.rows
             if (high is None or row.id > high)
-            and all(getattr(row, k) == v for k, v in fields.items())
+            and all(
+                getattr(row, key.removesuffix("__in")) in value
+                if key.endswith("__in")
+                else getattr(row, key) == value
+                for key, value in fields.items()
+            )
+        )
+
+    def annotate(self, **expressions):
+        return self._clone(
+            Row(**(vars(row) | {key: expr(row) for key, expr in expressions.items()}))
+            for row in self.rows
         )
 
     def exclude(self, **fields):
@@ -98,8 +109,10 @@ class Rows:
             if getattr(row, field_name) in keys
         }
 
-    def order_by(self, field):
-        return self._clone(sorted(self.rows, key=lambda row: getattr(row, field)))
+    def order_by(self, field=None):
+        return self._clone(
+            sorted(self.rows, key=lambda row: getattr(row, field)) if field else self.rows
+        )
 
     def values(self, *fields):
         return [{key: getattr(row, key) for key in fields} for row in self]
@@ -107,6 +120,11 @@ class Rows:
 
 def model(*rows):
     return Row(objects=Rows(rows))
+
+
+def count_related(relation):
+    # The aggregate reads related rows within the parent query, not via their manager.
+    return lambda row: len(getattr(row, relation).rows)
 
 
 # Source row names and a selection of non-empty details, not OTLP records.

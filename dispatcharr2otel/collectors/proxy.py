@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Mapping
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -65,6 +65,18 @@ class _Client:
     username: str = ""
 
 
+@dataclass(frozen=True)
+class _LiveChannel:
+    channel_id: int
+    number: float | None
+    name: str
+    data: Mapping[str, Any]
+    clients: list[_Client]
+    active: bool
+    stream_id: int | None
+    profile_id: int | None
+
+
 class ProxyCollector:
     """Collect one proxy source into a private per-tick buffer."""
 
@@ -86,21 +98,24 @@ class ProxyCollector:
         self._users: dict[int, str] = {}
         self._profiles: dict[int, str] = {}
 
-    def _profile(self, profile_id: int | None) -> str:
-        if not profile_id:
-            return ""
-        if profile_id not in self._profiles:
-            profile = self.models.M3UAccountProfile.objects.filter(id=profile_id).first()
-            self._profiles[profile_id] = text(profile.name) if profile else ""
-        return self._profiles[profile_id]
-
-    def _user(self, user_id: int | None) -> str:
-        if not user_id:
-            return ""
-        if user_id not in self._users:
-            user = self.models.User.objects.filter(id=user_id).first()
-            self._users[user_id] = text(user.username) if user else ""
-        return self._users[user_id]
+    def _load_labels(
+        self, profile_ids: Iterable[int | None], user_ids: Iterable[int | None]
+    ) -> None:
+        if not self.stop.is_set() and (profiles := {key for key in profile_ids if key}):
+            self._profiles = {
+                key: text(row.name)
+                for key, row in self.models.M3UAccountProfile.objects.in_bulk(profiles).items()
+            }
+        if (
+            not self.stop.is_set()
+            and self.config.include_client_stats
+            and self.config.client_identity_mode != "channel_aggregate"
+            and (users := {key for key in user_ids if key})
+        ):
+            self._users = {
+                key: text(row.username)
+                for key, row in self.models.User.objects.in_bulk(users).items()
+            }
 
     def _active(self, kind: str, count: int) -> None:
         self.out.add(
@@ -126,7 +141,7 @@ class ProxyCollector:
             return
         info = base
         if self.config.client_identity_mode != "channel_aggregate":
-            username = client.username or self._user(client.user_id)
+            username = client.username or self._users.get(client.user_id or 0, "")
             if username and username.casefold() != "unknown":
                 info += ((sem.ATTR_USER_NAME, username),)
         self.out.add(sem.METRIC_DISPATCHARR_CLIENT_INFO, "{info}", 1, info)
@@ -202,6 +217,8 @@ class ProxyCollector:
             for key in scan_keys(self.redis, "channel_stream:*", self.stop)
             if (channel_id := integer(key.removeprefix("channel_stream:"))) is not None
         }
+        if self.stop.is_set():
+            return
         candidates: dict[int, Any] = dict(self.models.Channel.objects.in_bulk(active_ids))
         uuids = {
             channel_uuid
@@ -209,11 +226,13 @@ class ProxyCollector:
             for key in scan_keys(self.redis, f"{prefix}*{suffix}", self.stop)
             if (channel_uuid := _uuid(key.removeprefix(prefix).removesuffix(suffix))) is not None
         }
+        if self.stop.is_set():
+            return
         candidates.update(
             (c.id, c)
             for c in self.models.Channel.objects.in_bulk(uuids, field_name="uuid").values()
         )
-        total = 0
+        channels = []
         for channel_id, channel in sorted(candidates.items()):
             if self.stop.is_set():
                 return
@@ -222,20 +241,53 @@ class ProxyCollector:
                 if channel_id in active_ids
                 else None
             )
-            if self._live_channel(channel, f"{prefix}{channel.uuid}", metadata.fields, stream_id):
+            channels.append(
+                self._read_live_channel(
+                    channel, f"{prefix}{channel.uuid}", metadata.fields, stream_id
+                )
+            )
+        if self.stop.is_set():
+            return
+        orders: dict[int, dict[int, int]] = defaultdict(dict)
+        if ids := {channel.channel_id for channel in channels if channel.active}:
+            links = (
+                self.models.ChannelStream.objects.filter(channel_id__in=ids)
+                .order_by()
+                .values_list("channel_id", "stream_id", "order")
+            )
+            # Dispatcharr's through model has one row per (channel, stream).
+            for channel_id, stream_id, order in links.iterator():
+                if self.stop.is_set():
+                    return
+                orders[channel_id][stream_id] = order
+        self._load_labels(
+            (channel.profile_id for channel in channels),
+            (client.user_id for channel in channels for client in channel.clients),
+        )
+        total = 0
+        for channel in channels:
+            if self.stop.is_set():
+                return
+            for client in channel.clients:
+                if self.stop.is_set():
+                    return
+                self._client(_LIVE, channel.number, client)
+            if channel.active:
+                self._emit_live_channel(
+                    channel, metadata.fields, orders.get(channel.channel_id, {})
+                )
                 total += 1
         self._active(_LIVE, total)
 
-    def _live_channel(
+    def _read_live_channel(
         self,
         channel: Any,
         key: str,
         fields: type[_dispatcharr.MetadataFields],
         stream_id: int | None,
-    ) -> bool:
+    ) -> _LiveChannel:
         data = read_hash(self.redis, f"{key}:metadata")
         stream_id = integer(data.get(fields.STREAM_ID)) or stream_id
-        channel_number = number(channel.channel_number)
         clients_key = f"{key}:clients"
         try:
             client_ids = self.redis.smembers(clients_key)
@@ -243,63 +295,78 @@ class ProxyCollector:
             if not is_absent_reply_error(exc):
                 raise
             client_ids = set()
-        rates: list[float] = []
-        client_count = 0
-        clients = sorted(cid for cid in client_ids if isinstance(cid, str) and cid)
+        clients = []
         for client_id, raw in read_batches(
-            self.redis, "hgetall", clients, lambda cid: f"{clients_key}:{cid}", self.stop
+            self.redis,
+            "hgetall",
+            sorted(cid for cid in client_ids if isinstance(cid, str) and cid),
+            lambda cid: f"{clients_key}:{cid}",
+            self.stop,
         ):
-            client_data = mapping(raw)
-            if not client_data:
-                continue
-            client_count += 1
-            # The v0.34.1 writer divides bytes/s by 1024 despite the KBps key name.
-            current = _scaled(client_data.get(fields.CURRENT_RATE_KBPS), 8192.0)
-            if current is not None:
-                rates.append(current)
-            self._client(
-                _LIVE,
-                channel_number,
-                _Client(
-                    text(client_id),
-                    text(client_data.get(fields.IP_ADDRESS)),
-                    text(client_data.get(fields.USER_AGENT)),
-                    integer(client_data.get("user_id")),
-                    elapsed(self.out.now, client_data.get(fields.CONNECTED_AT)),
-                    integer(client_data.get(fields.BYTES_SENT)),
-                    _scaled(client_data.get(fields.AVG_RATE_KBPS), 8192.0),
-                    current,
-                ),
-            )
-        if self.stop.is_set() or (
-            not stream_id
-            and (not data or text(data.get(fields.STATE)) in {"stopped", "stopping", "error"})
-        ):
-            return False
-        profile_id = integer(data.get(fields.M3U_PROFILE))
-        if not profile_id and stream_id:
-            profile_id = integer(self.redis.get(f"stream_profile:{stream_id}"))
-        attrs = _stream_labels(_LIVE, channel_number, text(channel.name), self._profile(profile_id))
+            if client_data := mapping(raw):
+                # The v0.34.1 writer divides bytes/s by 1024 despite the KBps key name.
+                clients.append(
+                    _Client(
+                        text(client_id),
+                        text(client_data.get(fields.IP_ADDRESS)),
+                        text(client_data.get(fields.USER_AGENT)),
+                        integer(client_data.get("user_id")),
+                        elapsed(self.out.now, client_data.get(fields.CONNECTED_AT)),
+                        integer(client_data.get(fields.BYTES_SENT)),
+                        _scaled(client_data.get(fields.AVG_RATE_KBPS), 8192.0),
+                        _scaled(client_data.get(fields.CURRENT_RATE_KBPS), 8192.0),
+                    )
+                )
+        active = bool(
+            stream_id
+            or (data and text(data.get(fields.STATE)) not in {"stopped", "stopping", "error"})
+        )
+        profile_id = None
+        if active and not self.stop.is_set():
+            profile_id = integer(data.get(fields.M3U_PROFILE))
+            if not profile_id and stream_id:
+                profile_id = integer(self.redis.get(f"stream_profile:{stream_id}"))
+        return _LiveChannel(
+            channel.id,
+            number(channel.channel_number),
+            text(channel.name),
+            data,
+            clients,
+            active,
+            stream_id,
+            profile_id,
+        )
+
+    def _emit_live_channel(
+        self,
+        channel: _LiveChannel,
+        fields: type[_dispatcharr.MetadataFields],
+        orders: Mapping[int, int],
+    ) -> None:
+        data = channel.data
+        attrs = _stream_labels(
+            _LIVE, channel.number, channel.name, self._profiles.get(channel.profile_id or 0, "")
+        )
         duration = elapsed(self.out.now, data.get(fields.INIT_TIME))
         sent = integer(data.get(fields.TOTAL_BYTES))
         self._stream(
             attrs,
-            clients=client_count,
+            clients=len(channel.clients),
             duration=duration,
             sent=sent,
             avg=_average(sent, duration),
-            current=sum(rates, 0.0),
+            current=sum(
+                (client.current for client in channel.clients if client.current is not None), 0.0
+            ),
         )
-        self.out.add(
-            sem.METRIC_DISPATCHARR_STREAM_AVAILABLE, "{stream}", channel.streams.count(), attrs
-        )
-        if stream_id:
-            index = (
-                self.models.ChannelStream.objects.filter(channel_id=channel.id, stream_id=stream_id)
-                .values_list("order", flat=True)
-                .first()
+        self.out.add(sem.METRIC_DISPATCHARR_STREAM_AVAILABLE, "{stream}", len(orders), attrs)
+        if channel.stream_id:
+            self.out.add(
+                sem.METRIC_DISPATCHARR_STREAM_FAILOVER_INDEX,
+                "{index}",
+                orders.get(channel.stream_id),
+                attrs,
             )
-            self.out.add(sem.METRIC_DISPATCHARR_STREAM_FAILOVER_INDEX, "{index}", index, attrs)
         # SOURCE_FPS is present on the pinned runtime but not the fixed field protocol.
         fps = _scaled(data.get("source_fps"))
         self.out.add(
@@ -326,18 +393,37 @@ class ProxyCollector:
             data.get(fields.AUDIO_CODEC),
             data.get(fields.RESOLUTION),
         )
-        return True
 
     def vod(self) -> None:
-        total = 0
-        catalog: dict[tuple[str, UUID], Mapping[str, Any]] = {}
+        sessions = []
+        ids: dict[str, set[UUID]] = {"movie": set(), "episode": set()}
         keys = sorted(scan_keys(self.redis, f"{_VOD_PREFIX}*", self.stop))
         for key, raw in read_batches(self.redis, "hgetall", keys, lambda key: key, self.stop):
             data = mapping(raw)
             clients = integer(data.get("active_streams"))
             if not clients:
                 continue  # Idle/resumable session reservations do not count.
-            total += 1
+            kind = text(data.get("content_obj_type"))
+            content_id = _uuid(data.get("content_uuid"))
+            if content_id is not None and kind in ids:
+                ids[kind].add(content_id)
+            sessions.append((key, data, clients, kind, content_id))
+        catalog: dict[str, dict[UUID, Mapping[str, Any]]] = {}
+        for kind, model in (("movie", self.models.Movie), ("episode", self.models.Episode)):
+            if self.stop.is_set():
+                return
+            if ids[kind]:
+                catalog[kind] = {
+                    key: mapping(item.custom_properties)
+                    for key, item in model.objects.in_bulk(ids[kind], field_name="uuid").items()
+                }
+        self._load_labels(
+            (integer(data.get("m3u_profile_id")) for _, data, *_ in sessions),
+            (integer(data.get("user_id")) for _, data, *_ in sessions),
+        )
+        for key, data, clients, kind, content_id in sessions:
+            if self.stop.is_set():
+                return
             duration = elapsed(self.out.now, data.get("created_at"))
             sent = integer(data.get("bytes_sent"))
             avg = _average(sent, duration)
@@ -345,21 +431,12 @@ class ProxyCollector:
                 _VOD,
                 None,
                 text(data.get("content_name")),
-                self._profile(integer(data.get("m3u_profile_id"))),
+                self._profiles.get(integer(data.get("m3u_profile_id")) or 0, ""),
             )
             self._stream(
                 attrs, clients=clients, duration=duration, sent=sent, avg=avg, current=None
             )
-            kind = text(data.get("content_obj_type"))
-            content_id = _uuid(data.get("content_uuid"))
-            media: Mapping[str, Any] = {}
-            if content_id is not None and kind in ("movie", "episode"):
-                cache_key = kind, content_id
-                if cache_key not in catalog:
-                    model = self.models.Movie if kind == "movie" else self.models.Episode
-                    content = model.objects.filter(uuid=content_id).first()
-                    catalog[cache_key] = mapping(content.custom_properties) if content else {}
-                media = catalog[cache_key]
+            media = catalog.get(kind, {}).get(content_id, {}) if content_id is not None else {}
             video = mapping(media.get("video"))
             width, height = integer(video.get("width")), integer(video.get("height"))
             self._media(
@@ -384,29 +461,40 @@ class ProxyCollector:
                     avg,
                 ),
             )
-        self._active(_VOD, total)
+        self._active(_VOD, len(sessions))
 
     def timeshift(self) -> None:
         stats = _dispatcharr.build_timeshift_stats_data(self.redis)
-        sessions = sorted(
+        sessions = []
+        for session in sorted(
             rows(stats.get("timeshift_sessions")), key=lambda row: text(row.get("session_id"))
-        )
-        ids = {
-            channel_id
-            for row in sessions
-            if (channel_id := integer(row.get("channel_id"))) is not None
-        }
-        channels = self.models.Channel.objects.in_bulk(ids)
-        total = 0
-        for session in sessions:
+        ):
             if self.stop.is_set():
                 return
-            clients = sorted(
+            if clients := sorted(
                 rows(session.get("connections")), key=lambda row: text(row.get("client_id"))
-            )
-            if not clients:
-                continue
-            total += 1
+            ):
+                sessions.append((session, clients))
+        ids = {
+            channel_id
+            for row, _ in sessions
+            if (channel_id := integer(row.get("channel_id"))) is not None
+        }
+        if self.stop.is_set():
+            return
+        channels = self.models.Channel.objects.in_bulk(ids)
+        self._load_labels(
+            (integer(clients[0].get("m3u_profile_id")) for _, clients in sessions),
+            (
+                integer(client.get("user_id"))
+                for _, clients in sessions
+                for client in clients
+                if not text(client.get("username"))
+            ),
+        )
+        for session, clients in sessions:
+            if self.stop.is_set():
+                return
             channel = channels.get(integer(session.get("channel_id")))
             channel_number = number(channel.channel_number) if channel else None
             name = text(channel.name if channel else session.get("channel_name"))
@@ -414,7 +502,7 @@ class ProxyCollector:
                 _TIMESHIFT,
                 channel_number,
                 name,
-                self._profile(integer(clients[0].get("m3u_profile_id"))),
+                self._profiles.get(integer(clients[0].get("m3u_profile_id")) or 0, ""),
             )
             durations, transfers, rates = [], [], []
             for client in clients:
@@ -467,7 +555,7 @@ class ProxyCollector:
                 _scaled(session.get("source_fps")),
                 attrs,
             )
-        self._active(_TIMESHIFT, total)
+        self._active(_TIMESHIFT, len(sessions))
 
 
 def _stream_labels(kind: str, channel_number: float | None, name: str, profile: str) -> Attributes:
