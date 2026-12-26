@@ -11,11 +11,13 @@ from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from threading import Event
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import UUID
 
 import pytest
 
 from dispatcharr2otel import _dispatcharr, otlp
+from dispatcharr2otel.collectors import read_batches
 from dispatcharr2otel.config import RuntimeConfig
 from dispatcharr2otel.identity import ClientIdentityResolver
 from dispatcharr2otel.otlp import (
@@ -25,7 +27,7 @@ from dispatcharr2otel.otlp import (
     ExportOperationStats,
 )
 from dispatcharr2otel.signals import metrics
-from tools.live_check_fixtures import FIELDS, Rows, count_related, model
+from tools.live_check_fixtures import FIELDS, Redis, Rows, count_related, model
 
 _NOW = 2_000_000
 _CHANNEL = UUID("00000000-0000-4000-8000-000000000001")
@@ -970,6 +972,27 @@ def test_legacy_proxy_prefix_uses_the_matching_redis_keys(runtime, monkeypatch):
         50,
         80,
     ]
+
+
+@pytest.mark.parametrize(
+    ("command", "replies"),
+    [("get", ("3", "4")), ("hgetall", ({"count": "3"}, {"count": "4"}))],
+)
+def test_wire_redis_read_batches_matches_single_reads(command, replies):
+    redis = Redis()
+    expected = list(zip(("example-first", "example-second"), replies, strict=True))
+    store = redis.values if command == "get" else redis.hashes
+    store.update(expected)
+    keys = [key for key, _ in expected]
+
+    with patch.object(redis, "pipeline", wraps=redis.pipeline) as pipeline:
+        ordinary = [
+            pair for key in keys for pair in read_batches(redis, command, (key,), str, Event())
+        ]
+        assert ordinary == expected
+        pipeline.assert_not_called()
+        assert list(read_batches(redis, command, keys, str, Event())) == ordinary
+        pipeline.assert_called_once_with(transaction=False)
 
 
 class _ReplyError(RuntimeError):
