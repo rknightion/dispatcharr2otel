@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import replace
@@ -365,6 +366,107 @@ def test_inventory_counts_connection_pool_label_types_and_queues(runtime):
     assert _values(exposed, "m3u.account.status", **{"server.address": "example.test"}) == [1]
     assert "source-canary" not in repr(exposed)
     assert "synthetic-canary" not in repr(exposed)
+
+
+def test_metrics_orm_queries_do_not_scale(runtime):
+    models, redis, _ = runtime
+    (group,) = models.ChannelGroup.objects
+    queries = Counter()
+
+    def queryset(source, rows):
+        return Rows(rows, on_query=lambda: queries.update((source,)))
+
+    def collect(size):
+        accounts, profiles, users, channels, links, movies, episodes = [], [], [], [], [], [], []
+        redis.sets, redis.hashes, redis.values = {}, {}, {}
+        for i in range(1, size + 1):
+            account = SimpleNamespace(
+                id=i,
+                name=f"Account {i}",
+                account_type="STD",
+                is_active=True,
+                status="success",
+                streams=queryset("AccountStreams", [None] * (i - 1)),
+            )
+            accounts.append(account)
+            profiles.append(
+                SimpleNamespace(id=i, name=f"Profile {i}", m3u_account=account, max_streams=3)
+            )
+            users.append(SimpleNamespace(id=i, username=f"Viewer {i}"))
+            channel = UUID(int=i)
+            channels.append(
+                SimpleNamespace(
+                    id=i,
+                    uuid=channel,
+                    name=f"Channel {i}",
+                    channel_number=i,
+                    channel_group=group,
+                    streams=queryset("ChannelStreams", [None, None]),
+                )
+            )
+            links.extend(
+                SimpleNamespace(channel_id=i, stream_id=10 * i + order, order=order)
+                for order in (1, 0)
+            )
+            redis.values[f"channel_stream:{i}"] = str(10 * i + 1)
+            redis.values[f"stream_profile:{10 * i + 1}"] = str(i)
+            clients = f"live:channel:{channel}:clients"
+            redis.sets[clients] = {"viewer"}
+            redis.hashes[f"{clients}:viewer"] = {"user_id": str(i), "bytes_sent": "5"}
+            for kind, codec, catalog in (("movie", "hevc", movies), ("episode", "h264", episodes)):
+                catalog.append(
+                    SimpleNamespace(
+                        uuid=channel, custom_properties={"video": {"codec_name": codec}}
+                    )
+                )
+                redis.hashes[f"vod_persistent_connection:{kind}-{i}"] = {
+                    "active_streams": "1",
+                    "content_obj_type": kind,
+                    "content_uuid": str(channel),
+                    "content_name": f"{kind} {i}",
+                    "m3u_profile_id": str(i),
+                    "user_id": str(i),
+                }
+        for source, rows in (
+            ("M3UAccount", accounts),
+            ("M3UAccountProfile", profiles),
+            ("User", users),
+            ("Channel", channels),
+            ("ChannelStream", links),
+            ("Movie", movies),
+            ("Episode", episodes),
+        ):
+            setattr(models, source, SimpleNamespace(objects=queryset(source, rows)))
+        queries.clear()
+        stats = metrics.CollectorStats()
+        result = _collect(collectors=stats)
+        assert not stats.errors
+        assert _values(result, "stream.active", **{"dispatcharr.stream.type": "live"}) == [size]
+        assert _values(result, "stream.active", **{"dispatcharr.stream.type": "vod"}) == [size * 2]
+        for i in range(1, size + 1):
+            assert _values(
+                result, "m3u.account.streams", **{"dispatcharr.m3u.account.name": f"Account {i}"}
+            ) == [i - 1]
+            live = {"dispatcharr.stream.type": "live", "dispatcharr.channel.number": float(i)}
+            profile = {"dispatcharr.m3u.profile.name": f"Profile {i}"}
+            assert _values(result, "stream.available", **live, **profile) == [2]
+            assert _values(result, "stream.failover_index", **live, **profile) == [1]
+            assert _values(result, "client.info", **live, **{"user.name": f"Viewer {i}"}) == [1]
+            for kind, codec in (("movie", "hevc"), ("episode", "h264")):
+                assert _values(
+                    result,
+                    "stream.metadata.info",
+                    **profile,
+                    **{
+                        "dispatcharr.channel.name": f"{kind} {i}",
+                        "dispatcharr.stream.codec.video": codec,
+                    },
+                ) == [1]
+        return queries.copy()
+
+    small = collect(4)
+    large = collect(8)
+    assert large == small, f"ORM query count grew with fixture size: {small} -> {large}"
 
 
 def test_proxy_collision_and_disconnect_are_gauges(runtime):

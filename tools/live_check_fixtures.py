@@ -15,26 +15,43 @@ NOW = int(STAMP.timestamp())
 
 
 class Rows:
-    def __init__(self, rows):
+    def __init__(self, rows, *, on_query=None):
         self.rows = tuple(rows)
+        self.on_query = on_query
+        self.evaluated = False
+
+    def _clone(self, rows):
+        return Rows(rows, on_query=self.on_query)
+
+    def _query(self):
+        if self.on_query is not None:
+            self.on_query()
+        return self.rows
+
+    def _evaluate(self):
+        if not self.evaluated:
+            self._query()
+            self.evaluated = True
 
     def __iter__(self):
+        self._evaluate()
         return iter(self.rows)
 
     def __len__(self):
+        self._evaluate()
         return len(self.rows)
 
     def all(self):
-        return self
+        return self._clone(self.rows)
 
     def count(self):
-        return len(self)
+        return len(self.rows if self.evaluated else self._query())
 
     def first(self):
-        return next(iter(self), None)
+        return next(iter(self.rows if self.evaluated else self._query()), None)
 
     def iterator(self):
-        return iter(self)
+        return iter(self._query())
 
     def select_related(self, *_):
         return self
@@ -42,17 +59,17 @@ class Rows:
     def filter(self, **fields):
         fields.pop("custom_properties__xc_password__isnull", None)
         high = fields.pop("id__gt", None)
-        return Rows(
+        return self._clone(
             row
-            for row in self
+            for row in self.rows
             if (high is None or row.id > high)
             and all(getattr(row, k) == v for k, v in fields.items())
         )
 
     def exclude(self, **fields):
-        return Rows(
+        return self._clone(
             row
-            for row in self
+            for row in self.rows
             if not any(
                 (
                     str(getattr(getattr(row, "m3u_account", None), "name", "")).casefold()
@@ -67,16 +84,22 @@ class Rows:
         )
 
     def values_list(self, *fields, flat=False):
-        return Rows(
+        return self._clone(
             getattr(row, fields[0]) if flat else tuple(getattr(row, k) for k in fields)
-            for row in self
+            for row in self.rows
         )
 
     def in_bulk(self, keys, *, field_name="id"):
-        return {getattr(row, field_name): row for row in self if getattr(row, field_name) in keys}
+        if not keys:
+            return {}
+        return {
+            getattr(row, field_name): row
+            for row in self._query()
+            if getattr(row, field_name) in keys
+        }
 
     def order_by(self, field):
-        return Rows(sorted(self, key=lambda row: getattr(row, field)))
+        return self._clone(sorted(self.rows, key=lambda row: getattr(row, field)))
 
     def values(self, *fields):
         return [{key: getattr(row, key) for key in fields} for row in self]
