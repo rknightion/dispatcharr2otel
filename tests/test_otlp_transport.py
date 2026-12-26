@@ -596,25 +596,39 @@ def test_a_retry_can_ack_the_chunk_but_a_later_failure_cannot(wire_server: WireS
 
 
 @pytest.mark.parametrize("status", [401, 403])
-def test_auth_pause_spans_signals_until_settings_change(
-    wire_server: WireServer, status: int
-) -> None:
-    config = wire_server.config(otlp_headers="Authorization=Bearer auth-canary")
-    exporter = OtlpHttpExporter(config, _RESOURCE)
-    wire_server.reply(status)
-    stop = StopProbe()
-    assert not exporter.export_metrics([_GAUGE], stop)
-    assert exporter.stats_snapshot().auth_paused
-    exporter.update_config(wire_server.config(otlp_headers="authorization=Bearer auth-canary"), ())
-    assert not exporter.export_traces([_SPAN], stop)
-    assert len(wire_server.received) == 1 and not stop.waits
-    assert "auth-canary" not in repr(exporter.stats_snapshot())
-    exporter.update_config(
-        wire_server.config(otlp_headers="Authorization=Bearer replacement-canary"), _RESOURCE
-    )
-    assert exporter.export_logs([_LOG], stop)
-    assert not exporter.stats_snapshot().auth_paused
-    assert wire_server.received[-1][1]["authorization"] == "Bearer replacement-canary"
+def test_auth_pause_only_blocks_the_failed_signal(wire_server: WireServer, status: int) -> None:
+    with _wire_server() as logs:
+        settings = {
+            "otlp_logs_endpoint": logs.endpoint + "/v1/logs",
+            "otlp_logs_headers": "Authorization=Bearer auth-canary",
+            "otlp_headers": "Authorization=Bearer metrics-canary",
+        }
+        exporter = OtlpHttpExporter(wire_server.config(**settings), _RESOURCE)
+        logs.reply(status)
+        stop = StopProbe()
+        assert not exporter.export_logs([_LOG], stop)
+        assert exporter.stats_snapshot().auth_paused
+
+        settings["otlp_logs_headers"] = "authorization=Bearer auth-canary"
+        exporter.update_config(wire_server.config(**settings), ())
+        assert not exporter.export_logs([_LOG], stop)
+        assert [path for path, _, _ in logs.received] == ["/otlp/v1/logs"]
+        assert not stop.waits
+        assert exporter.export_metrics([_GAUGE], stop), (
+            "Healthy metrics must export while logs are paused"
+        )
+        ((metric_path, metric_headers, _),) = wire_server.received
+        assert metric_path == "/otlp/v1/metrics"
+        assert metric_headers["authorization"] == "Bearer metrics-canary"
+        assert exporter.stats_snapshot().auth_paused
+        assert "auth-canary" not in repr(exporter.stats_snapshot())
+
+        settings["otlp_logs_headers"] = "Authorization=Bearer replacement-canary"
+        exporter.update_config(wire_server.config(**settings), _RESOURCE)
+        assert exporter.export_logs([_LOG], stop)
+        assert not exporter.stats_snapshot().auth_paused
+        assert [path for path, _, _ in logs.received] == ["/otlp/v1/logs", "/otlp/v1/logs"]
+        assert logs.received[-1][1]["authorization"] == "Bearer replacement-canary"
 
 
 def test_export_failures_are_logged_with_their_cause_once_per_window(
