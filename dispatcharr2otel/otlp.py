@@ -450,7 +450,7 @@ class _Attempt:
     retryable: bool = False
     rejected: int = 0
     retry_after: float = 0.0
-    # Log-only sub-cause of a "network" failure; the published drop reason stays "network".
+    # Diagnostic sub-cause of a "network" failure; the drop reason stays "network".
     detail: str | None = None
 
 
@@ -696,9 +696,9 @@ def _failure_cause(result: _Attempt) -> tuple[str, str] | None:
     None means the attempt was abandoned for shutdown, which is not a failure to report.
     """
     if result.status in (401, 403):
-        return f"http_{result.status}", (
-            f"HTTP {result.status}, the receiver rejected the credentials;"
-            " exports are paused until the OTLP settings change"
+        return (
+            f"http_{result.status}",
+            f"HTTP {result.status}, the receiver rejected the credentials",
         )
     if result.status == 429:
         return "http_429", "HTTP 429, the receiver is rate limiting"
@@ -925,6 +925,8 @@ class OtlpHttpExporter:
             return
         self._failure_logged[(signal, key)] = now
         self._unrecovered.add(signal)
+        if result.status in (401, 403):
+            message += "; exports are paused until the OTLP settings change"
         _LOG.warning("OTLP %s export failed: %s", signal, message)
 
     def _send(
@@ -1075,10 +1077,14 @@ def test_connection(config: RuntimeConfig) -> dict[str, str]:
         return {"status": "error", "message": error}
     result = exporter._post(DEFAULT_METRICS_PATH, exporter._compress(b""), probe=True)
     if result.ok:
-        return {"status": "ok", "message": "The collector accepted an empty OTLP metrics request."}
-    if result.status in (401, 403):
         return {
-            "status": "error",
-            "message": "The collector denied access. Check OTLP credentials.",
+            "status": "ok",
+            "message": (
+                "The collector accepted an empty OTLP metrics request. This test does not resume "
+                "exports paused after an authentication failure. They resume on a settings change "
+                "or plugin reload."
+            ),
         }
-    return {"status": "error", "message": "The collector did not accept the OTLP metrics request."}
+    cause = _failure_cause(result)
+    detail = cause[1] if cause else "unknown failure"
+    return {"status": "error", "message": f"The OTLP metrics request failed: {detail}."}

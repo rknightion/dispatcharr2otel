@@ -132,6 +132,9 @@ def _endpoint_error(endpoint: str) -> str | None:
             return invalid
     except ValueError:
         return invalid
+    for suffix in ("/v1/metrics", "/v1/logs", "/v1/traces"):
+        if url.path.rstrip("/").endswith(suffix):
+            return f"Remove the {suffix} suffix from otlp_endpoint and enter the base URL only."
     return None
 
 

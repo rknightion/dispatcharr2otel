@@ -20,6 +20,7 @@ from .state import StateData, StateStore
 
 _LOG = logging.getLogger(__name__)
 _SETTINGS_SECONDS = 5.0
+_INVALID_SETTINGS_LOG_SECONDS = 300.0
 _FLAG_SECONDS = 15.0
 _FLUSH_SECONDS = 1.5
 _SETTINGS_UNAVAILABLE = RuntimeConfig(validation_error="Could not read current plugin settings.")
@@ -299,7 +300,7 @@ class _LeaderService:
             )
 
     def run(self) -> None:
-        last_metrics = last_logs = float("-inf")
+        last_metrics = last_logs = next_settings_warning = float("-inf")
         try:
             while not self.stop.is_set():
                 config = _poll_host(lambda: parse_settings(self.context), _SETTINGS_UNAVAILABLE)
@@ -313,7 +314,11 @@ class _LeaderService:
                 if now >= last_logs + config.log_poll_interval_seconds:
                     last_logs = now
                     work.extend((self._file_tick, self._event_tick, self._bridge_tick))
-                if not config.validation_error:
+                if config.validation_error:
+                    if now >= next_settings_warning:
+                        _LOG.warning("OTLP exports are paused: %s", config.validation_error)
+                        next_settings_warning = now + _INVALID_SETTINGS_LOG_SECONDS
+                else:
                     work.append(self._reconcile_tick)
                     for tick in work:
                         if self.stop.is_set():
