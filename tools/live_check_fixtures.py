@@ -309,6 +309,8 @@ class Redis:
                 "client_user_agent": "Plex/1",
                 "user_id": "7",
             },
+            # A second hash exercises a batched read without adding an active stream.
+            "vod_persistent_connection:idle-example": {"active_streams": "0"},
         }
         self.values = {
             "channel_stream:1": "3",
@@ -374,17 +376,17 @@ class Redis:
     def llen(self, key):
         return {"celery": 9, "plugins": 4, "dvr": 2}[key]
 
-    def pipeline(self, *, transaction):
-        if not transaction:
-            raise ValueError("Fixture requires Redis transactions")
-        return Pipeline(self.lists)
+    def pipeline(self, *, transaction=True):
+        # With or without MULTI, redis-py queues commands until execution.
+        return Pipeline(self.lists, reads={"get": self.get, "hgetall": self.hgetall})
 
 
 class Pipeline:
-    """Queue operations until EXEC, as redis-py does under MULTI."""
+    """Queue commands until execute, then return replies in their queued order."""
 
-    def __init__(self, lists):
+    def __init__(self, lists, *, reads=None):
         self.lists = lists
+        self.reads = reads or {}
         self.commands = []
 
     def __enter__(self):
@@ -400,10 +402,17 @@ class Pipeline:
 
         return enqueue
 
-    def execute(self):
-        return [self.run_command(command, *args) for command, args in self.commands]
+    def execute(self, *, raise_on_error=True):
+        # The fixture has no in-band Redis response errors. Unknown commands are
+        # fixture mistakes, so still raise for those regardless of this option.
+        try:
+            return [self.run_command(command, *args) for command, args in self.commands]
+        finally:
+            self.commands.clear()
 
     def run_command(self, command, key, *args):
+        if command in self.reads:
+            return self.reads[command](key, *args)
         items = self.lists.setdefault(key, [])
         match command:
             case "rpush":

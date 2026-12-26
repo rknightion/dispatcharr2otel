@@ -197,11 +197,11 @@ class _Pipeline(live_check_fixtures.Pipeline):
         super().__init__({INPROC_SPANS_KEY: redis.spans})
         self.redis = redis
 
-    def execute(self):
+    def execute(self, *, raise_on_error=True):
         if self.redis.failed:
             raise RuntimeError("CANARY_REDIS_ERROR")
         self.redis.transactions.append(tuple(command for command, _ in self.commands))
-        return super().execute()
+        return super().execute(raise_on_error=raise_on_error)
 
     def run_command(self, command, key, *args):
         if command == "exists":
