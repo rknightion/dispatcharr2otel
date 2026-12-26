@@ -51,6 +51,7 @@ class _Receiver:
     endpoint: str = ""
     received: list[tuple[str, bytes]] = field(default_factory=list)
     statuses: deque[int] = field(default_factory=deque)
+    bodies: deque[bytes] = field(default_factory=deque)
     delay: tuple[float, float] | None = None
 
     @property
@@ -70,7 +71,9 @@ def receiver() -> Iterator[_Receiver]:
             wire.received.append((self.path, self.rfile.read(int(self.headers["Content-Length"]))))
             status = wire.statuses.popleft() if wire.statuses else 204
             headers, body = wire.delay or (0.0, 0.0)
-            response = b"\x0a\x00" if wire.delay else b""
+            response = (
+                wire.bodies.popleft() if wire.bodies else (b"\x0a\x00" if wire.delay else b"")
+            )
             if headers:
                 sleep(headers)
             with suppress(BrokenPipeError, ConnectionResetError):
@@ -401,7 +404,7 @@ def test_otlp_diagnostics_warning_not_repeated_on_every_tick(
 def test_otlp_diagnostics_probe_success_does_not_resume_auth_pause(
     host: _Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    host.file.write_bytes(_FILE_LINE)
+    host.file.write_bytes(_FILE_LINE * 2)
     host.receiver.statuses.append(401)
     instance = Plugin()
     context = host.context()
@@ -427,7 +430,7 @@ def test_otlp_diagnostics_probe_success_does_not_resume_auth_pause(
 def test_exporter_status_reports_delivery_and_auth_pause_to_a_different_worker(
     host: _Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    host.file.write_bytes(_FILE_LINE)
+    host.file.write_bytes(_FILE_LINE * 2)
     host.settings["otlp_headers"] = "Authorization=Bearer synthetic-header-canary"
     host.receiver.statuses.extend([204, 401])
     follower = Plugin()
@@ -441,8 +444,6 @@ def test_exporter_status_reports_delivery_and_auth_pause_to_a_different_worker(
         assert result["status"] == "ok" and result["auth_paused"] is False
         assert result["signals"]["logs"]["last_success"] > 0
         assert result["signals"]["logs"]["last_failure"] is None
-        with host.file.open("ab") as stream:
-            stream.write(_FILE_LINE)
 
     def rejected() -> None:
         result = follower.run("exporter_status", {}, {})
@@ -496,7 +497,7 @@ def test_exporter_status_is_unavailable_without_a_fresh_snapshot(
 def test_file_and_event_acks_keep_independent_durable_progress_and_only_retry_remainders(
     host: _Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    host.file.write_bytes(_FILE_LINE * 501)
+    host.file.write_bytes(_FILE_LINE * 502)
     inode = host.file.stat().st_ino
     host.query.data.extend(_row(i) for i in range(1, 502))
     host.receiver.statuses.extend([204, 500, 204, 500, 204, 204, 204, 500, 204, 204])
@@ -541,17 +542,15 @@ def test_file_and_event_acks_keep_independent_durable_progress_and_only_retry_re
 
     def after_third() -> None:
         nonlocal deny_final
-        assert host.cursors() == (inode, 501 * len(_FILE_LINE), 500)
-        assert host.receiver.signals[8:] == ["logs"]
-        assert host.receiver.received[8] == host.receiver.received[7]
+        assert host.cursors() == (inode, 502 * len(_FILE_LINE), 500)
+        assert host.receiver.signals[8:] == ["logs", "logs"]
+        assert b"file-record" in host.receiver.received[8][1]
+        assert host.receiver.received[9] == host.receiver.received[7]
         assert host.query.reads == [0, 500]
-        with host.file.open("ab") as f:
-            f.write(_FILE_LINE)
         deny_final = False
 
     def after_fourth() -> None:
-        assert host.receiver.signals[9:] == ["logs"]
-        assert b"file-record" in host.receiver.received[9][1]
+        assert host.receiver.signals[10:] == []
         assert host.cursors() == (inode, 502 * len(_FILE_LINE), 501)
         assert host.query.reads == [0, 500]
 
@@ -723,7 +722,7 @@ def test_host_stop_flushes_open_spans_with_no_retry_and_clears_leader_flag(
 def test_settings_and_redis_failure_cleanup_do_not_expose_errors_or_stop_siblings(
     host: _Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    host.file.write_bytes(_FILE_LINE)
+    host.file.write_bytes(_FILE_LINE * 2)
     host.query.failure = True
     instance = Plugin()
 
@@ -790,4 +789,47 @@ def test_signal_url_normalises_slashes() -> None:
     )
     assert signal_url("http://collector.example:4318", "v1/metrics") == (
         "http://collector.example:4318/v1/metrics"
+    )
+
+
+def test_partial_rejection_acks_and_does_not_wedge_delivery(
+    host: _Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    partial_rejection = bytes.fromhex("0a020801")
+    first_line = b"2026-01-01 00:00:00,000 INFO example file-record-one\n"
+    second_line = b"2026-01-01 00:00:01,000 INFO example file-record-two\n"
+    host.file.write_bytes(first_line + second_line)
+    inode = host.file.stat().st_ino
+    host.query.data.append(_row(1))
+    host.receiver.statuses.extend([200, 200, 200])
+    host.receiver.bodies.extend([partial_rejection, partial_rejection, partial_rejection])
+    instance = Plugin()
+    instance.on_leader_acquired(host.context())
+    (target,) = host.targets
+    snapshots: list[tuple[list[str], tuple[int | None, int, int | None]]] = []
+
+    def capture() -> None:
+        snapshots.append((list(host.receiver.signals), host.cursors()))
+
+    try:
+        _drive(target, monkeypatch, capture, capture)
+    finally:
+        instance.on_leader_lost(host.context())
+        instance.stop(host.context())
+
+    first_signals, first_cursors = snapshots[0]
+    second_signals, second_cursors = snapshots[1]
+    assert first_signals == ["logs", "traces", "logs"]
+    assert first_cursors[0] == inode and first_cursors[1] >= len(first_line)
+    assert first_cursors[2] == 1
+    assert second_cursors == (inode, len(first_line) + len(second_line), 1)
+    assert second_signals.count("traces") == 1
+    assert sum(b"file-record-one" in body for _, body in host.receiver.received) == 1
+    assert (
+        sum(
+            b"dispatcharr.m3u.refresh" in body
+            for path, body in host.receiver.received
+            if path.endswith("/logs")
+        )
+        == 1
     )

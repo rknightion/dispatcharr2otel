@@ -13,7 +13,7 @@ The ZIP uses Python 3.13, the standard library and APIs already in Dispatcharr. 
 
 ## Delivery and handoff
 
-The leader polls metrics on their own cadence. The file log and the `SystemEvent` poller have independent checkpoints. A failed export does not advance its unacknowledged cursor. The in-process span bridge is bounded and drained separately; a bridge failure does not advance either log cursor. Delivery is at least once across process loss for checkpointed records, not exactly once. In-memory spans, including open sessions, can be lost on restart.
+The leader polls metrics on their own cadence. The file log and the `SystemEvent` poller have independent checkpoints. A failed export does not advance its unacknowledged cursor, whereas an HTTP 200 `partial_success` response acknowledges the chunk and advances past it without retrying. The in-process span bridge is bounded and drained separately; a bridge failure does not advance either log cursor. Delivery is at least once across process loss for checkpointed records, not exactly once. In-memory spans, including open sessions, can be lost on restart.
 
 Leadership loss signals the service to stop. The shutdown flush is best effort, with a shared 1.5-second budget and no retries; it cannot acknowledge an event cursor. Dispatcharr v0.34.1 gives its service thread a five-second join window. These are budgets, not hard shutdown guarantees: synchronous DNS, database and Redis operations, filesystem access and an in-flight normal export can run past them. The plugin returns ORM connections to Dispatcharr's connection handling; measure pool behaviour on the host rather than assuming idle connection counts cannot change.
 

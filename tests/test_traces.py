@@ -120,6 +120,54 @@ def test_midstream_refresh_and_dvr_are_deterministic():
     assert begin.kind == end.kind == vod.kind == 1
 
 
+def test_channel_error_failover_span_keeps_reconnect_attempts():
+    tracer = TraceCorrelator(_INSTANCE)
+    tracer.consume(_event(1, "channel_start", **{"dispatcharr.stream.id": 41}))
+    result = tracer.consume(
+        _event(
+            2,
+            "channel_error",
+            **{
+                "dispatcharr.stream.id": 41,
+                "dispatcharr.stream.reconnect.attempt": 3,
+                "error.type": "connection_failed",
+            },
+        )
+    )
+    (failover,) = result.spans
+    assert failover.name == "dispatcharr.stream.failover"
+    assert dict(failover.attributes)["dispatcharr.stream.reconnect.attempt"] == 3
+    assert dict(failover.attributes)["error.type"] == "connection_failed"
+
+
+def test_midstream_channel_stop_runtime_moves_start_back():
+    tracer = TraceCorrelator(_INSTANCE)
+    channel_a = str(UUID(int=101))
+    channel_b = str(UUID(int=102))
+    channel_c = str(UUID(int=103))
+
+    # Mid-stream session: stop runtime moves the inferred start time back.
+    tracer.consume(SystemEventData(1, "channel_reconnect", 100 * _NS, channel_a, ()))
+    (span_a,) = tracer.consume(
+        SystemEventData(2, "channel_stop", 110 * _NS, channel_a, ((_DURATION, 60.0),))
+    ).spans
+    assert (span_a.start_time_unix_nano, span_a.end_time_unix_nano) == (50 * _NS, 110 * _NS)
+
+    # Mid-stream session with a shorter stop runtime never moves start forward past observed events.
+    tracer.consume(SystemEventData(3, "channel_reconnect", 100 * _NS, channel_b, ()))
+    (span_b,) = tracer.consume(
+        SystemEventData(4, "channel_stop", 110 * _NS, channel_b, ((_DURATION, 5.0),))
+    ).spans
+    assert (span_b.start_time_unix_nano, span_b.end_time_unix_nano) == (100 * _NS, 110 * _NS)
+
+    # Explicit channel_start stays authoritative even if channel_stop reports a longer runtime.
+    tracer.consume(SystemEventData(5, "channel_start", 100 * _NS, channel_c, ()))
+    (span_c,) = tracer.consume(
+        SystemEventData(6, "channel_stop", 110 * _NS, channel_c, ((_DURATION, 60.0),))
+    ).spans
+    assert (span_c.start_time_unix_nano, span_c.end_time_unix_nano) == (100 * _NS, 110 * _NS)
+
+
 def test_channel_client_and_event_caps_retain_useful_session_trees():
     tracer = TraceCorrelator(_INSTANCE)
     channels = [str(UUID(int=i)) for i in range(1, 258)]

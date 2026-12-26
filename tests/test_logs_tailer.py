@@ -62,6 +62,22 @@ def _tail(tailer, cursor=_INITIAL, *, start_from_end=False, include_source_urls=
     )
 
 
+def _tail_quiet(tailer, cursor=_INITIAL, *, start_from_end=False, include_source_urls=False):
+    first = _tail(
+        tailer,
+        cursor,
+        start_from_end=start_from_end,
+        include_source_urls=include_source_urls,
+    )
+    second = _tail(
+        tailer,
+        first.checkpoint,
+        start_from_end=start_from_end,
+        include_source_urls=include_source_urls,
+    )
+    return first.records + second.records, second
+
+
 @pytest.mark.parametrize("include_source_urls", [False, True])
 @pytest.mark.parametrize(
     "message",
@@ -100,8 +116,8 @@ def test_container_wire_never_emits_folded_authorization(tmp_path, include_sourc
     path.write_bytes(
         _line("request headers follow") + b"  Authorization: Custom\n    CANARY_FOLDED_HEADER\n"
     )
-    batch = _tail(LogFileTailer(path), include_source_urls=include_source_urls)
-    wire = encode_logs_request((), batch.records)
+    records, _ = _tail_quiet(LogFileTailer(path), include_source_urls=include_source_urls)
+    wire = encode_logs_request((), records)
     assert b"request headers follow" in wire
     assert b"CANARY_FOLDED_HEADER" not in wire
     assert b"Authorization: REDACTED" in wire
@@ -120,8 +136,8 @@ def test_file_keeps_timestamp_source_and_safe_continuations(tmp_path, include_so
         + _line("download https://example.invalid/live/CANARY-user/CANARY-pass/7?key=CANARY-key")
         + _line("request body: CANARY_REQUEST_BODY")
     )
-    batch = _tail(LogFileTailer(path), include_source_urls=include_source_urls)
-    first, warning, error, _, _ = batch.records
+    records, _ = _tail_quiet(LogFileTailer(path), include_source_urls=include_source_urls)
+    first, warning, error, _, _ = records
     assert first.body == "first\n  safe continuation"
     assert first.time_unix_nano == warning.time_unix_nano == 1_767_323_045_678_000_000
     assert first.observed_time_unix_nano == 1_800_000_000_000_000_000
@@ -132,7 +148,7 @@ def test_file_keeps_timestamp_source_and_safe_continuations(tmp_path, include_so
         "dispatcharr.log.source": "example.logger",
     }
     assert "Traceback (most recent call last): [REDACTED]" in warning.body
-    wire = encode_logs_request((), batch.records)
+    wire = encode_logs_request((), records)
     assert b"CANARY" not in wire
     assert (b"https://example.invalid" in wire) is include_source_urls
 
@@ -159,34 +175,36 @@ def test_missing_and_start_from_end_preserve_independent_file_progress(tmp_path,
     assert init.cursor_after(0) == FileCursor(path.stat().st_ino, len(first))
     with path.open("ab") as stream:
         stream.write(_line("new"))
-    after = _tail(tailer, init.checkpoint, start_from_end=True)
-    assert [record.body for record in after.records] == ["new"]
-    assert [record.body for record in _tail(tailer).records] == ["historical", "new"]
+    after, _ = _tail_quiet(tailer, init.checkpoint, start_from_end=True)
+    assert [record.body for record in after] == ["new"]
+    replayed, _ = _tail_quiet(tailer)
+    assert [record.body for record in replayed] == ["historical", "new"]
 
 
 def test_bounded_rotation_replays_only_unacked_suffix_and_handles_copytruncate(tmp_path):
     path = tmp_path / "dispatcharr.log"
     tailer = LogFileTailer(path)
     path.write_bytes(_line("acked"))
-    committed = _tail(tailer).cursor_after(1)
+    _, acked_batch = _tail_quiet(tailer)
+    committed = acked_batch.cursor_after(1)
     with path.open("ab") as stream:
         stream.writelines(_line(f"old-{i}") for i in range(2002))
     path.rename(path.with_suffix(".log.1"))
     path.write_bytes(_line("new"))
     first = _tail(tailer, committed)
-    assert [row.body for row in first.records] == [f"old-{i}" for i in range(2000)]
-    partial_ack = first.cursor_after(1999)
+    assert [row.body for row in first.records] == [f"old-{i}" for i in range(1999)]
+    partial_ack = first.cursor_after(1998)
     assert partial_ack.inode == committed.inode
-    assert _tail(tailer, partial_ack).records[0].body == "old-1999"
-    rest = _tail(tailer, first.cursor_after(2000))
-    assert [record.body for record in rest.records] == ["old-2000", "old-2001", "new"]
-    assert rest.cursor_after(1).inode == committed.inode
-    assert rest.cursor_after(3).inode == path.stat().st_ino
+    assert _tail(tailer, partial_ack).records[0].body == "old-1998"
+    rest_records, rest_last = _tail_quiet(tailer, first.cursor_after(1999))
+    assert [record.body for record in rest_records] == ["old-1999", "old-2000", "old-2001", "new"]
+    assert rest_last.cursor_after(1).inode == path.stat().st_ino
     with path.open("ab") as stream:
         stream.write(_line("a" * 200))
-    last = _tail(tailer, rest.checkpoint)
+    _, last = _tail_quiet(tailer, rest_last.checkpoint)
     path.write_bytes(_line("after truncate"))
-    assert [row.body for row in _tail(tailer, last.cursor_after(1)).records] == ["after truncate"]
+    truncated_records, _ = _tail_quiet(tailer, last.cursor_after(1))
+    assert [row.body for row in truncated_records] == ["after truncate"]
     assert path.stat().st_ino == last.checkpoint.inode
 
 
@@ -198,19 +216,19 @@ def test_byte_cap_and_oversize_line_resume_without_exposing_a_fragment(tmp_path)
     first = _tail(tailer)
     assert 0 < first.checkpoint.offset <= 2_000_000 < len(huge)
     assert [row.body for row in first.records] == ["[TRUNCATED]"]
-    second = _tail(tailer, first.checkpoint)
-    assert [row.body for row in second.records] == ["safe"]
-    assert second.checkpoint.offset == path.stat().st_size
-    assert b"CANARY" not in encode_logs_request((), first.records + second.records)
+    rest_records, rest_last = _tail_quiet(tailer, first.checkpoint)
+    assert [row.body for row in rest_records] == ["safe"]
+    assert rest_last.checkpoint.offset == path.stat().st_size
+    assert b"CANARY" not in encode_logs_request((), first.records + rest_records)
     # A separate normal line proves byte limits don't silently drop a short
     # physical line which straddles the budget.
     path.write_bytes(_line("a" * 15_000) * 140 + _line("last"))
     first = _tail(tailer)
     assert 0 < first.checkpoint.offset <= 2_000_000
-    second = _tail(tailer, first.checkpoint)
-    assert len(first.records + second.records) == 141
-    assert second.records[-1].body == "last"
-    assert all(len(row.body.encode()) <= 16 * 1024 for row in first.records + second.records)
+    rest_records, _ = _tail_quiet(tailer, first.checkpoint)
+    assert len(first.records + rest_records) == 141
+    assert rest_records[-1].body == "last"
+    assert all(len(row.body.encode()) <= 16 * 1024 for row in first.records + rest_records)
 
 
 def test_partial_line_is_not_consumed_before_it_can_be_scrubbed(tmp_path):
@@ -218,15 +236,79 @@ def test_partial_line_is_not_consumed_before_it_can_be_scrubbed(tmp_path):
     prefix = _line("complete")
     path.write_bytes(prefix + _line("input https://user:CANARY").rstrip(b"\n"))
     tailer = LogFileTailer(path)
-    first = _tail(tailer, include_source_urls=True)
-    assert [row.body for row in first.records] == ["complete"]
-    assert first.checkpoint.offset == len(prefix)
+    first_records, first_last = _tail_quiet(tailer, include_source_urls=True)
+    assert [row.body for row in first_records] == ["complete"]
+    assert first_last.checkpoint.offset == len(prefix)
     with path.open("ab") as stream:
         stream.write(b"@example.invalid/playlist\n")
-    second = _tail(tailer, first.checkpoint, include_source_urls=True)
-    assert [row.body for row in second.records] == [
+    second_records, _ = _tail_quiet(tailer, first_last.checkpoint, include_source_urls=True)
+    assert [row.body for row in second_records] == [
         "input https://REDACTED@example.invalid/playlist"
     ]
+
+
+def test_split_multiline_entry_survives_polls_and_flushes_within_bound(tmp_path):
+    path = tmp_path / "dispatcharr.log"
+    tailer = LogFileTailer(path)
+    path.write_bytes(_line("request headers follow"))
+    first = _tail(tailer)
+    with path.open("ab") as stream:
+        stream.write(b"  safe continuation\n  Authorization: Custom\n    CANARY_SPLIT_SECRET\n")
+    second = _tail(tailer, first.checkpoint)
+    third = _tail(tailer, second.checkpoint)
+    emitted = [row.body for row in first.records + second.records + third.records]
+    assert emitted == ["request headers follow\n  safe continuation\n  Authorization: REDACTED"]
+    assert "CANARY_SPLIT_SECRET" not in "\n".join(emitted)
+    assert third.checkpoint.offset == path.stat().st_size
+
+    # A trailing entry that keeps receiving continuations still flushes within a bounded poll count.
+    cursor = third.checkpoint
+    with path.open("ab") as stream:
+        stream.write(_line("trickle"))
+    trickled = []
+    for step in range(4):
+        batch = _tail(tailer, cursor)
+        trickled.extend(row.body for row in batch.records)
+        cursor = batch.checkpoint
+        if trickled:
+            break
+        with path.open("ab") as stream:
+            stream.write(f"  part-{step}\n".encode())
+    assert len(trickled) == 1
+    assert trickled[0].startswith("trickle\n  part-0")
+
+
+def test_multiline_time_bound_and_rotation_flush(tmp_path):
+    path = tmp_path / "dispatcharr.log"
+    tailer = LogFileTailer(path)
+    path.write_bytes(_line("timed"))
+    first = tailer.poll(
+        _INITIAL, start_from_end=False, include_source_urls=False, monotonic_now=0.0
+    )
+    assert first.records == () and first.checkpoint.offset == 0
+    with path.open("ab") as stream:
+        stream.write(b"  late line\n")
+    flushed = tailer.poll(
+        first.checkpoint, start_from_end=False, include_source_urls=False, monotonic_now=10.0
+    )
+    assert [row.body for row in flushed.records] == ["timed\n  late line"]
+
+    # A held entry flushed across rotation keeps late continuations from the sealed file.
+    with path.open("ab") as stream:
+        stream.write(_line("before-rotate"))
+    held = tailer.poll(
+        flushed.checkpoint, start_from_end=False, include_source_urls=False, monotonic_now=15.0
+    )
+    assert held.records == ()
+    with path.open("ab") as stream:
+        stream.write(b"  rotated continuation\n")
+    path.rename(path.with_suffix(".log.1"))
+    path.write_bytes(_line("after-rotate"))
+    rotated = tailer.poll(
+        held.checkpoint, start_from_end=False, include_source_urls=False, monotonic_now=16.0
+    )
+    assert [row.body for row in rotated.records] == ["before-rotate\n  rotated continuation"]
+    assert rotated.checkpoint == FileCursor(path.stat().st_ino, 0)
 
 
 class _Query:
