@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import socket
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import suppress
@@ -308,6 +310,98 @@ def test_run_checks_connection_on_the_wire_and_has_no_profile_action(
         "message": "Unknown plugin action.",
     }
     assert plugin.run("does_not_exist", {}, {"settings": {}})["status"] == "error"
+
+
+@pytest.mark.parametrize(
+    ("failure", "cause"),
+    [("refused", "connection refused"), ("dns", "DNS lookup failed"), ("404", "HTTP 404")],
+)
+def test_otlp_diagnostics_connection_failure(
+    host: _Runtime, monkeypatch: pytest.MonkeyPatch, failure: str, cause: str
+) -> None:
+    host.settings["otlp_headers"] = "Authorization=Bearer synthetic-header-canary"
+    with socket.socket() as not_listening:
+        if failure == "refused":
+            not_listening.bind(("localhost", 0))
+            address, port = not_listening.getsockname()
+            host.settings["otlp_endpoint"] = f"http://{address}:{port}/synthetic-path"
+        elif failure == "dns":
+
+            def fail_lookup(*args: object, **kwargs: object) -> Any:
+                raise socket.gaierror(socket.EAI_NONAME, _HOST_ERROR)
+
+            monkeypatch.setattr(socket, "getaddrinfo", fail_lookup)
+            host.settings["otlp_endpoint"] = "http://synthetic.invalid/synthetic-path"
+        else:
+            host.settings["otlp_endpoint"] += "/synthetic-path"
+            host.receiver.statuses.append(404)
+        result = Plugin().run("test_connection", {}, host.context())
+
+    assert result["status"] == "error"
+    assert cause in result["message"]
+    assert all(
+        marker not in result["message"]
+        for marker in ("http://", "synthetic-path", "synthetic-header-canary", _HOST_ERROR)
+    )
+
+
+@pytest.mark.parametrize("suffix", ["/v1/metrics", "/v1/logs/", "/v1/traces"])
+def test_otlp_diagnostics_signal_suffix(host: _Runtime, suffix: str) -> None:
+    host.settings["otlp_endpoint"] += "/synthetic-prefix" + suffix
+    result = Plugin().run("test_connection", {}, host.context())
+    assert result["status"] == "error"
+    assert suffix.rstrip("/") in result["message"] and "base URL" in result["message"]
+    assert "synthetic-prefix" not in result["message"]
+    assert not host.receiver.received
+
+
+def test_otlp_diagnostics_warning_not_repeated_on_every_tick(
+    host: _Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    host.settings["otlp_headers"] = "synthetic-header-canary"
+    host.file.write_bytes(_FILE_LINE)
+    instance = Plugin()
+    context = host.context()
+    instance.on_leader_acquired(context)
+    (target,) = host.targets
+    try:
+        _drive(target, monkeypatch, lambda: None, lambda: None, lambda: None)
+    finally:
+        instance.stop(context)
+
+    warnings = [
+        record.getMessage() for record in caplog.records if record.levelno == logging.WARNING
+    ]
+    assert len(warnings) == 1
+    assert "otlp_headers" in warnings[0] and "paused" in warnings[0]
+    assert "synthetic-header-canary" not in caplog.text
+    assert not host.receiver.received
+
+
+def test_otlp_diagnostics_probe_success_does_not_resume_auth_pause(
+    host: _Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.file.write_bytes(_FILE_LINE)
+    host.receiver.statuses.append(401)
+    instance = Plugin()
+    context = host.context()
+    instance.on_leader_acquired(context)
+    (target,) = host.targets
+    results: list[dict[str, Any]] = []
+
+    def probe() -> None:
+        assert host.receiver.signals == ["logs"]
+        results.append(instance.run("test_connection", {}, context))
+
+    try:
+        _drive(target, monkeypatch, probe, lambda: None)
+    finally:
+        instance.stop(context)
+
+    assert host.receiver.signals == ["logs", "metrics"]
+    (result,) = results
+    assert result["status"] == "ok"
+    assert "settings change" in result["message"] and "plugin reload" in result["message"]
 
 
 def test_file_and_event_acks_keep_independent_durable_progress_and_only_retry_remainders(
