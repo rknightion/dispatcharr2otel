@@ -2,6 +2,18 @@
 
 An OpenTelemetry plugin for Dispatcharr v0.34.0 or newer. The plugin pushes metrics, logs and traces as OTLP/HTTP protobuf. It does not run a Prometheus endpoint or use OTLP/gRPC. On-demand profiling is deferred to v0.2.0.
 
+## Verify the release ZIP
+
+Before importing a ZIP from [GitHub Releases](https://github.com/rknightion/dispatcharr2otel/releases),
+use the GitHub CLI to verify that the downloaded file matches one built by this repository's release workflow.
+Replace `VERSION` with the version in the file name.
+
+```sh
+gh attestation verify dispatcharr2otel-VERSION.zip --repo rknightion/dispatcharr2otel
+```
+
+Releases published before build attestations were enabled cannot be verified this way.
+
 ## Set up the plugin
 
 1. Import the plugin ZIP in Dispatcharr. Review its manifest v2 capabilities before enabling it: `persistent_service`, `outbound_network`, `proxy_internals` and `user_data`.
