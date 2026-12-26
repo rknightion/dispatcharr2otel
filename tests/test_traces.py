@@ -24,6 +24,7 @@ from dispatcharr2otel.signals.traces import (
     TraceCorrelator,
     without_span_urls,
 )
+from tools import live_check_fixtures
 
 _NS = 1_000_000_000
 _INSTANCE = "example-instance"
@@ -281,6 +282,15 @@ class _Signal:
     def send(self, **kwargs):
         for receiver in tuple(self.receivers.values()):
             receiver(**kwargs)
+
+
+def test_wire_signal_keeps_the_first_receiver_for_a_dispatch_uid():
+    signal = live_check_fixtures.Signal()
+    calls = []
+    signal.connect(lambda **_: calls.append("first"), dispatch_uid="example", weak=False)
+    signal.connect(lambda **_: calls.append("second"), dispatch_uid="example", weak=False)
+    signal.send()
+    assert calls == ["first"], "A duplicate dispatch UID replaced the first receiver"
 
 
 @pytest.fixture
