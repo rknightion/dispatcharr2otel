@@ -97,3 +97,100 @@ def test_dashboard_distinguishes_export_failures_and_bridge_saturation(
         assert term in title
     for term in description_terms:
         assert term in panel["description"].lower()
+
+
+def test_optional_integration_rows_are_collapsed_by_default() -> None:
+    dashboard = json.loads(_DASHBOARD.read_text("utf-8"))
+    users_tab = next(
+        tab["spec"]
+        for tab in dashboard["spec"]["layout"]["spec"]["tabs"]
+        if tab["spec"]["title"] == "Users and integrations"
+    )
+    rows_by_title = {
+        row["spec"]["title"]: row["spec"] for row in users_tab["layout"]["spec"]["rows"]
+    }
+    assert rows_by_title["Stream usage plugin"]["collapse"] is True
+    assert rows_by_title["Packet Slapper speed tests"]["collapse"] is True
+
+
+def test_opt_in_and_idle_empty_panels_explain_prerequisites() -> None:
+    dashboard = json.loads(_DASHBOARD.read_text("utf-8"))
+    elements = {
+        element["spec"]["title"]: element["spec"]
+        for element in dashboard["spec"]["elements"].values()
+    }
+    traces_tab = next(
+        tab["spec"]
+        for tab in dashboard["spec"]["layout"]["spec"]["tabs"]
+        if tab["spec"]["title"] == "Traces"
+    )
+    trace_titles = {
+        dashboard["spec"]["elements"][item["spec"]["element"]["name"]]["spec"]["title"]
+        for row in traces_tab["layout"]["spec"]["rows"]
+        for item in row["spec"]["layout"]["spec"]["items"]
+    }
+    for title in trace_titles:
+        desc = elements[title]["description"]
+        assert "Export OTLP traces" in desc, title
+    assert (
+        "Trace Django requests and Celery tasks"
+        in elements["Slow web requests (> 500 ms)"]["description"]
+    )
+    assert "Trace Django requests and Celery tasks" in elements["Celery tasks"]["description"]
+
+    for title in (
+        "Active streams by type",
+        "Clients per stream",
+        "Stream uptime",
+        "Stream bitrate (current and average)",
+        "Stream codecs and resolution",
+    ):
+        assert "nothing is playing" in elements[title]["description"].lower(), title
+
+    for title in (
+        "Client transfer rate",
+        "Bytes sent per client",
+        "Client connection duration",
+        "Clients by app and device",
+    ):
+        desc = elements[title]["description"]
+        assert "Client statistics" in desc and "no clients" in desc.lower(), title
+
+    for title in ("Installed plugins", "Plugin repositories"):
+        assert "Plugin statistics" in elements[title]["description"], title
+
+    for title in ("EPG sources", "EPG sources by status"):
+        assert "EPG statistics" in elements[title]["description"], title
+
+    for title in (
+        "Profile utilisation",
+        "M3U accounts",
+        "M3U accounts by status",
+        "Streams per account",
+    ):
+        assert "M3U statistics" in elements[title]["description"], title
+
+    for title in (
+        "Log volume by source and level",
+        "Warnings and errors",
+        "Playback events",
+        "Dispatcharr warnings and errors",
+        "All Dispatcharr logs",
+    ):
+        assert "Export OTLP logs" in elements[title]["description"], title
+
+
+def test_narrow_timeseries_and_bargauge_layouts() -> None:
+    dashboard = json.loads(_DASHBOARD.read_text("utf-8"))
+    elements = dashboard["spec"]["elements"]
+    for tab in dashboard["spec"]["layout"]["spec"]["tabs"]:
+        for row in tab["spec"]["layout"]["spec"]["rows"]:
+            for item in row["spec"]["layout"]["spec"]["items"]:
+                spec = item["spec"]
+                panel = elements[spec["element"]["name"]]["spec"]
+                viz = panel["vizConfig"]
+                if viz["group"] == "timeseries" and spec["width"] <= 12:
+                    assert viz["spec"]["options"]["legend"]["placement"] == "bottom", panel["title"]
+                if viz["group"] == "bargauge":
+                    assert viz["spec"]["fieldConfig"]["defaults"].get("displayName"), panel["title"]
+                    assert viz["spec"]["options"].get("sizing") == "manual", panel["title"]

@@ -236,6 +236,63 @@ def test_client_tls_requires_both_files(setting: str, tmp_path: Path) -> None:
     assert "client-file-canary" not in result["message"]
 
 
+@pytest.mark.parametrize(
+    ("settings", "expected_label", "forbidden_terms"),
+    [
+        ({}, "OTLP/HTTP base endpoint", ("otlp_endpoint",)),
+        (
+            {"otlp_endpoint": f"{_ENDPOINT}/v1/metrics"},
+            "OTLP/HTTP base endpoint",
+            ("otlp_endpoint",),
+        ),
+        (
+            {"otlp_traces_endpoint": "https://collector.example/\n"},
+            "OTLP/HTTP traces endpoint",
+            ("otlp_traces_endpoint",),
+        ),
+        (
+            {"enable_metrics": True, "otlp_logs_endpoint": f"{_ENDPOINT}/v1/logs"},
+            "OTLP/HTTP base endpoint",
+            ("otlp_endpoint",),
+        ),
+        (
+            {"otlp_endpoint": _ENDPOINT, "otlp_ca_bundle": "../outside-canary.pem"},
+            "Custom TLS CA bundle",
+            ("otlp_ca_bundle", "data_dir", "outside-canary"),
+        ),
+        (
+            {
+                "otlp_endpoint": _ENDPOINT,
+                "otlp_client_certificate": "../cert-canary.pem",
+                "otlp_client_key": "key.pem",
+            },
+            "TLS client certificate",
+            ("otlp_client_certificate", "data_dir", "cert-canary"),
+        ),
+        (
+            {
+                "otlp_endpoint": _ENDPOINT,
+                "otlp_client_certificate": "cert.pem",
+                "otlp_client_key": "../key-canary.pem",
+            },
+            "TLS client key",
+            ("otlp_client_key", "data_dir", "key-canary"),
+        ),
+    ],
+)
+def test_validation_errors_use_form_labels_without_internal_keys(
+    settings: dict[str, object],
+    expected_label: str,
+    forbidden_terms: tuple[str, ...],
+    tmp_path: Path,
+) -> None:
+    config = parse_settings({"data_dir": tmp_path, "settings": settings})
+    assert config.validation_error
+    assert expected_label in config.validation_error
+    for term in forbidden_terms:
+        assert term not in config.validation_error
+
+
 def test_plugin_actions_do_not_echo_operator_inputs() -> None:
     plugin = Plugin()
     context = {"settings": {"otlp_endpoint": "ftp://collector.example/endpoint-canary"}}

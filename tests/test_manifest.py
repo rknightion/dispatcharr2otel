@@ -35,6 +35,14 @@ def test_manifest_v2_required_fields() -> None:
     assert "outbound_network" in manifest["capabilities"]
 
 
+def test_all_non_section_fields_define_help_text() -> None:
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    fields = [item for item in manifest["fields"] if item["type"] != "section"]
+    assert len(fields) == 38
+    missing = [item["id"] for item in fields if not str(item.get("help_text", "")).strip()]
+    assert missing == []
+
+
 def test_versions_are_in_sync() -> None:
     versions = read_versions(ROOT)
     assert len(set(versions.values())) == 1, versions
