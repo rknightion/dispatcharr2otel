@@ -17,7 +17,7 @@ Releases published before build attestations were enabled cannot be verified thi
 ## Set up the plugin
 
 1. Import the plugin ZIP in Dispatcharr. Review its manifest v2 capabilities before enabling it: `persistent_service`, `outbound_network`, `proxy_internals` and `user_data`.
-2. Set `otlp_endpoint` to the receiver's base URL, such as `https://collector.example`. The plugin appends `/v1/metrics`, `/v1/logs` or `/v1/traces`. When upgrading, remove any of these suffixes from an existing base URL, including after a path prefix. Otherwise validation pauses exports until you correct the setting. To route signals separately, set a [full URL for each signal](#route-signals-separately). Do not put credentials, query strings or fragments in any endpoint URL.
+2. Set `otlp_endpoint` to the receiver's base URL, such as `https://collector.example`, or [route signals separately](#route-signals-separately). The plugin appends `/v1/metrics`, `/v1/logs` or `/v1/traces` to the base URL. When upgrading, remove any of these suffixes from an existing base URL, including after a path prefix. Otherwise validation pauses exports until you correct the setting. Do not put credentials, query strings or fragments in any endpoint URL.
 3. Use HTTPS if the receiver needs `otlp_headers`. Enter comma-separated `key=value` pairs, percent-encoding any commas in values. Use `otlp_ca_bundle` for a private trust chain. If your receiver requires a client certificate, [configure mutual TLS](#configure-mutual-tls). Keep the gzip default unless the receiver needs `otlp_compression` set to `none`.
 4. Use **Test OTLP Connection** in Dispatcharr. This sends an empty metrics request to check the endpoint and authentication, not to prove that all three signals are routed. If it fails, use the reported cause to check your settings and receiver. Check the receiver for actual samples after enabling the plugin.
 
@@ -25,9 +25,9 @@ Keep the default `service_name` unless your deployment groups services different
 
 ## Route signals separately
 
-Set `otlp_metrics_endpoint`, `otlp_logs_endpoint` or `otlp_traces_endpoint` to the complete URL, including any path the receiver expects. The plugin sends to that URL without appending a signal path. Leave a setting blank to use the base URL for that signal. You can omit the base URL if every enabled signal has its own URL. **Test OTLP Connection** uses the metrics URL or falls back to the base URL.
+Set `otlp_metrics_endpoint`, `otlp_logs_endpoint` or `otlp_traces_endpoint` to the complete URL, including any path the receiver expects. The plugin sends to that URL without appending a signal path. Leave a setting blank to use the base URL for that signal. You can omit the base URL if every enabled signal has its own URL. An invalid endpoint or header setting pauses all exports, even if its signal is disabled. **Test OTLP Connection** uses the metrics URL or falls back to the base URL. It needs one of these URLs even when metrics export is disabled.
 
-A signal inherits `otlp_headers` only if it uses the base endpoint or an override with the same scheme, host and port. Set `otlp_metrics_headers`, `otlp_logs_headers` or `otlp_traces_headers` to supply headers for that signal instead. These use the same format as `otlp_headers` and replace the shared values, rather than merging with them.
+A signal inherits `otlp_headers` only if it uses the base endpoint or an override with the same scheme, host and port. If you omit the base URL, shared headers are not sent to any signal endpoint. Set `otlp_metrics_headers`, `otlp_logs_headers` or `otlp_traces_headers` to supply headers for that signal instead. These use the same format as `otlp_headers` and replace the shared values, rather than merging with them.
 
 ## Configure mutual TLS
 
