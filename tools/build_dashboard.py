@@ -20,7 +20,7 @@ Panels that legitimately show no data:
   * Speed test and stream usage panels need the Packet Slapper and Stream Usage plugins
     and the matching integration settings.
   * Stream and client panels are empty while nothing is playing.
-  * Profile expiry appears only for profiles whose provider reports one.
+  * Only Xtream profiles report expiry. An unreported expiry is shown as Unknown.
   * Frames per second and buffering speed need a stream profile that runs FFmpeg.
 """
 
@@ -275,13 +275,15 @@ def table(title, queries, *, rename=None, description="", overrides=None, sort=N
     return _panel(title, "table", opts, defaults, queries, description, overrides, transforms)
 
 
-def bargauge(title, expr, legend, *, unit="none", steps=None, description="", maxval=None):
+def bargauge(
+    title, expr, legend, *, unit="none", steps=None, description="", maxval=None, mappings=None
+):
     defaults = {
         # Grafana hides the name of a lone gauge unless the panel sets a display name.
         "displayName": legend.replace("{{", "${__field.labels.").replace("}}", "}"),
         "unit": unit,
         "thresholds": thresholds(steps or [GREEN]),
-        "mappings": [],
+        "mappings": mappings or [],
         "color": {"mode": "thresholds"},
         "min": 0,
     }
@@ -677,7 +679,10 @@ p_expiry = bargauge(
         {"color": "yellow", "value": 7},
         {"color": "green", "value": 30},
     ],
-    description="Days until the provider subscription behind each profile expires.",
+    mappings=[
+        {"type": "value", "options": {"-1": {"text": "Unknown", "color": "gray", "index": 0}}}
+    ],
+    description="Days until each Xtream profile's subscription expires. Expired subscriptions show zero days. Unknown means the provider did not report a usable expiry date.",
 )
 p_status = table(
     "M3U accounts",

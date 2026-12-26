@@ -2673,7 +2673,7 @@
               "transformations": []
             }
           },
-          "description": "Days until the provider subscription behind each profile expires.",
+          "description": "Days until each Xtream profile's subscription expires. Expired subscriptions show zero days. Unknown means the provider did not report a usable expiry date.",
           "id": 28,
           "links": [],
           "title": "Profile expiry",
@@ -2703,7 +2703,18 @@
                       }
                     ]
                   },
-                  "mappings": [],
+                  "mappings": [
+                    {
+                      "type": "value",
+                      "options": {
+                        "-1": {
+                          "text": "Unknown",
+                          "color": "gray",
+                          "index": 0
+                        }
+                      }
+                    }
+                  ],
                   "color": {
                     "mode": "thresholds"
                   },
