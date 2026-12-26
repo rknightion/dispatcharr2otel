@@ -8,11 +8,14 @@ import gzip
 import logging
 import socket
 import ssl
+import subprocess
 from collections import deque
-from collections.abc import Iterator
-from contextlib import suppress
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from shutil import which
 from struct import unpack
 from threading import Event, Thread
 from time import monotonic, sleep
@@ -227,8 +230,8 @@ class WireServer:
         return OtlpHttpExporter(self.config(), _RESOURCE)
 
 
-@pytest.fixture
-def wire_server() -> Iterator[WireServer]:
+@contextmanager
+def _wire_server(tls: ssl.SSLContext | None = None) -> Generator[WireServer]:
     wire = WireServer()
 
     class Handler(BaseHTTPRequestHandler):
@@ -270,7 +273,11 @@ def wire_server() -> Iterator[WireServer]:
             self.do_POST()
 
     with ThreadingHTTPServer(("localhost", 0), Handler) as server:
-        wire.endpoint = f"http://localhost:{server.server_port}/otlp"
+        scheme = "http"
+        if tls is not None:
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
+            scheme = "https"
+        wire.endpoint = f"{scheme}://localhost:{server.server_port}/otlp"
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
         thread.start()
         try:
@@ -278,6 +285,12 @@ def wire_server() -> Iterator[WireServer]:
         finally:
             server.shutdown()
             thread.join(timeout=2)
+
+
+@pytest.fixture
+def wire_server() -> Iterator[WireServer]:
+    with _wire_server() as wire:
+        yield wire
 
 
 def _signal_items(payload: bytes) -> list[bytes]:
@@ -294,6 +307,80 @@ def _metric_counts(payload: bytes) -> list[tuple[str, int]]:
         (points,) = _length_fields(metric, 5) + _length_fields(metric, 7)
         counts.append((name.decode(), len(_length_fields(points, 1))))
     return counts
+
+
+def test_signal_endpoints_route_only_their_own_payload_and_scope_headers() -> None:
+    with _wire_server() as metrics, _wire_server() as logs, _wire_server() as traces:
+        config = metrics.config(
+            otlp_metrics_endpoint=metrics.endpoint + "/incoming/metrics/",
+            otlp_logs_endpoint=logs.endpoint.replace("localhost", socket.gethostbyname("localhost"))
+            + "/v1/logs",
+            otlp_traces_endpoint=traces.endpoint + "/span%20data",
+            otlp_headers="Authorization=Bearer base-canary,X-Base=base-canary",
+            otlp_traces_headers="Authorization=Bearer traces-canary",
+        )
+        exporter = OtlpHttpExporter(config, _RESOURCE)
+        assert probe_connection(config)["status"] == "ok"
+        assert exporter.export_metrics([_GAUGE], Event())
+        assert exporter.export_logs([_LOG], Event())
+        assert exporter.export_traces([_SPAN], Event())
+
+    (probe, metric) = metrics.received
+    (log,) = logs.received
+    (trace,) = traces.received
+    assert probe[0] == metric[0] == "/otlp/incoming/metrics/"
+    assert probe[1]["authorization"] == metric[1]["authorization"] == "Bearer base-canary"
+    assert probe[2] == b""
+    assert _metric_counts(metric[2]) == [("synthetic.gauge", 2)]
+    assert log[0] == "/otlp/v1/logs"
+    assert "authorization" not in log[1] and "x-base" not in log[1]
+    (log_item,) = _signal_items(log[2])
+    assert _length_fields(log_item, 12) == [b"synthetic.event"]
+    assert trace[0] == "/otlp/span%20data"
+    assert trace[1]["authorization"] == "Bearer traces-canary" and "x-base" not in trace[1]
+    (span_item,) = _signal_items(trace[2])
+    assert _length_fields(span_item, 5) == [b"synthetic.span"]
+
+
+def test_base_endpoint_fallback_and_override_without_base(wire_server: WireServer) -> None:
+    config = wire_server.config(otlp_metrics_endpoint=" ", otlp_headers="X-Base=base-canary")
+    exporter = OtlpHttpExporter(config, _RESOURCE)
+    assert exporter.export_metrics([_GAUGE], Event())
+    assert exporter.export_logs([_LOG], Event())
+    assert exporter.export_traces([_SPAN], Event())
+    assert [path for path, _, _ in wire_server.received] == [
+        "/otlp/v1/metrics",
+        "/otlp/v1/logs",
+        "/otlp/v1/traces",
+    ]
+    assert all(headers.get("x-base") == "base-canary" for _, headers, _ in wire_server.received)
+
+    standalone = wire_server.config(
+        otlp_endpoint="",
+        otlp_metrics_endpoint=wire_server.endpoint + "/metrics",
+        otlp_headers="X-Base=base-canary",
+        enable_logs=False,
+        enable_traces=False,
+    )
+    assert probe_connection(standalone)["status"] == "ok"
+    path, headers, _ = wire_server.received[-1]
+    assert path == "/otlp/metrics" and "x-base" not in headers
+
+
+def test_signal_endpoint_change_discards_backpressure_from_old_receiver(
+    wire_server: WireServer,
+) -> None:
+    exporter = wire_server.exporter()
+    wire_server.reply(429, **{"Retry-After": "60"})
+    assert not exporter.export_metrics([_GAUGE], Event())
+    exporter.update_config(
+        wire_server.config(otlp_metrics_endpoint=wire_server.endpoint + "/replacement"), _RESOURCE
+    )
+    assert exporter.export_metrics([_GAUGE], Event())
+    assert [path for path, _, _ in wire_server.received] == [
+        "/otlp/v1/metrics",
+        "/otlp/replacement",
+    ]
 
 
 def test_metric_chunks_split_datapoints_not_series_and_fill_next_series(
@@ -509,25 +596,39 @@ def test_a_retry_can_ack_the_chunk_but_a_later_failure_cannot(wire_server: WireS
 
 
 @pytest.mark.parametrize("status", [401, 403])
-def test_auth_pause_spans_signals_until_settings_change(
-    wire_server: WireServer, status: int
-) -> None:
-    config = wire_server.config(otlp_headers="Authorization=Bearer auth-canary")
-    exporter = OtlpHttpExporter(config, _RESOURCE)
-    wire_server.reply(status)
-    stop = StopProbe()
-    assert not exporter.export_metrics([_GAUGE], stop)
-    assert exporter.stats_snapshot().auth_paused
-    exporter.update_config(wire_server.config(otlp_headers="authorization=Bearer auth-canary"), ())
-    assert not exporter.export_traces([_SPAN], stop)
-    assert len(wire_server.received) == 1 and not stop.waits
-    assert "auth-canary" not in repr(exporter.stats_snapshot())
-    exporter.update_config(
-        wire_server.config(otlp_headers="Authorization=Bearer replacement-canary"), _RESOURCE
-    )
-    assert exporter.export_logs([_LOG], stop)
-    assert not exporter.stats_snapshot().auth_paused
-    assert wire_server.received[-1][1]["authorization"] == "Bearer replacement-canary"
+def test_auth_pause_only_blocks_the_failed_signal(wire_server: WireServer, status: int) -> None:
+    with _wire_server() as logs:
+        settings = {
+            "otlp_logs_endpoint": logs.endpoint + "/v1/logs",
+            "otlp_logs_headers": "Authorization=Bearer auth-canary",
+            "otlp_headers": "Authorization=Bearer metrics-canary",
+        }
+        exporter = OtlpHttpExporter(wire_server.config(**settings), _RESOURCE)
+        logs.reply(status)
+        stop = StopProbe()
+        assert not exporter.export_logs([_LOG], stop)
+        assert exporter.stats_snapshot().auth_paused
+
+        settings["otlp_logs_headers"] = "authorization=Bearer auth-canary"
+        exporter.update_config(wire_server.config(**settings), ())
+        assert not exporter.export_logs([_LOG], stop)
+        assert [path for path, _, _ in logs.received] == ["/otlp/v1/logs"]
+        assert not stop.waits
+        assert exporter.export_metrics([_GAUGE], stop), (
+            "Healthy metrics must export while logs are paused"
+        )
+        ((metric_path, metric_headers, _),) = wire_server.received
+        assert metric_path == "/otlp/v1/metrics"
+        assert metric_headers["authorization"] == "Bearer metrics-canary"
+        assert exporter.stats_snapshot().auth_paused
+        assert "auth-canary" not in repr(exporter.stats_snapshot())
+
+        settings["otlp_logs_headers"] = "Authorization=Bearer replacement-canary"
+        exporter.update_config(wire_server.config(**settings), _RESOURCE)
+        assert exporter.export_logs([_LOG], stop)
+        assert not exporter.stats_snapshot().auth_paused
+        assert [path for path, _, _ in logs.received] == ["/otlp/v1/logs", "/otlp/v1/logs"]
+        assert logs.received[-1][1]["authorization"] == "Bearer replacement-canary"
 
 
 def test_export_failures_are_logged_with_their_cause_once_per_window(
@@ -555,7 +656,7 @@ def test_export_failures_are_logged_with_their_cause_once_per_window(
             logging.WARNING,
             (
                 "OTLP traces export failed: HTTP 401, the receiver rejected the credentials;"
-                " exports are paused until the OTLP settings change"
+                " this signal is paused until the OTLP settings change"
             ),
         ),
     ]
@@ -592,7 +693,7 @@ def test_export_failure_logging_keys_on_cause_and_skips_retries_and_shutdown(
     assert [record.getMessage() for record in caplog.records[1:]] == [
         (
             "OTLP metrics export failed: HTTP 401, the receiver rejected the credentials;"
-            " exports are paused until the OTLP settings change"
+            " this signal is paused until the OTLP settings change"
         )
     ] * 2
 
@@ -667,6 +768,121 @@ def test_unloadable_ca_bundle_is_named(
     assert [record.getMessage() for record in caplog.records] == [
         "OTLP traces export failed: the CA bundle could not be loaded"
     ]
+
+
+def test_mutual_tls_exports_and_rejects_encrypted_client_key_without_prompt(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    executable = which("openssl")
+    assert executable, "The local TLS fixture requires the OpenSSL CLI."
+
+    def openssl(*args: str) -> None:
+        subprocess.run(
+            (executable, *args),
+            cwd=tmp_path,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=True,
+            timeout=10,
+        )
+
+    openssl(
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-days",
+        "2",
+        "-subj",
+        "/CN=Synthetic test CA",
+        "-addext",
+        "basicConstraints=critical,CA:TRUE",
+        "-addext",
+        "keyUsage=critical,keyCertSign,cRLSign",
+        "-addext",
+        "subjectKeyIdentifier=hash",
+        "-keyout",
+        "ca.key",
+        "-out",
+        "ca.pem",
+    )
+    (tmp_path / "leaf.ext").write_text(
+        "[server]\nauthorityKeyIdentifier=keyid\nsubjectAltName=DNS:localhost\n"
+        "extendedKeyUsage=serverAuth\n"
+        "[client]\nauthorityKeyIdentifier=keyid\nextendedKeyUsage=clientAuth\n",
+        encoding="utf-8",
+    )
+    for role in ("server", "client"):
+        openssl(
+            "req",
+            "-new",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-subj",
+            f"/CN={role}",
+            "-keyout",
+            f"{role}.key",
+            "-out",
+            f"{role}.csr",
+        )
+        openssl(
+            "x509",
+            "-req",
+            "-in",
+            f"{role}.csr",
+            "-CA",
+            "ca.pem",
+            "-CAkey",
+            "ca.key",
+            "-CAcreateserial",
+            "-days",
+            "2",
+            "-out",
+            f"{role}.pem",
+            "-extfile",
+            "leaf.ext",
+            "-extensions",
+            role,
+        )
+    openssl(
+        "pkey",
+        "-in",
+        "client.key",
+        "-aes-256-cbc",
+        "-passout",
+        "pass:synthetic",
+        "-out",
+        "encrypted-key-canary.pem",
+    )
+    ca = tmp_path / "ca.pem"
+    server = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH, cafile=str(ca))
+    server.verify_mode = ssl.CERT_REQUIRED
+    server.load_cert_chain(tmp_path / "server.pem", tmp_path / "server.key")
+    with _wire_server(server) as wire:
+        context = {
+            "data_dir": tmp_path,
+            "settings": {"otlp_endpoint": wire.endpoint, "otlp_ca_bundle": str(ca)},
+        }
+        exporter = OtlpHttpExporter(parse_settings(context), _RESOURCE)
+        assert not exporter.export_traces([_SPAN], Event(), max_retries=0)
+        assert not wire.received
+
+        context["settings"].update(
+            otlp_client_certificate="client.pem", otlp_client_key="client.key"
+        )
+        exporter.update_config(parse_settings(context), _RESOURCE)
+        assert exporter.export_traces([_SPAN], Event(), deadline_seconds=2, max_retries=0)
+        assert [path for path, _, _ in wire.received] == ["/otlp/v1/traces"]
+
+        capfd.readouterr()
+        context["settings"]["otlp_client_key"] = "encrypted-key-canary.pem"
+        result = probe_connection(parse_settings(context))
+        assert result["status"] == "error" and "TLS client certificate or key" in result["message"]
+        assert "encrypted-key-canary" not in result["message"]
+        assert not capfd.readouterr().err
+        assert [path for path, _, _ in wire.received] == ["/otlp/v1/traces"]
 
 
 def test_trace_flush_passes_remaining_deadline_and_never_retries_when_disabled(

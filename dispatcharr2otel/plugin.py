@@ -68,7 +68,7 @@ def _exporter_status() -> dict[str, Any]:
             if type(paused) is not bool:
                 raise ValueError("Invalid auth pause flag.")
             summary = [
-                "OTLP exports are paused after an authentication failure."
+                "One or more OTLP signals are paused after an authentication failure."
                 if paused
                 else "OTLP exports are not paused for authentication."
             ]

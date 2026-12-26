@@ -450,7 +450,8 @@ def test_exporter_status_reports_delivery_and_auth_pause_to_a_different_worker(
         log_status = result["signals"]["logs"]
         assert 0 < log_status["last_success"] <= log_status["last_failure"]
         assert "HTTP 401" in log_status["failure_cause"]
-        assert "paused" in result["message"] and "HTTP 401" in result["message"]
+        assert "One or more OTLP signals are paused" in result["message"]
+        assert "HTTP 401" in result["message"]
         assert "synthetic-header-canary" not in repr((host.redis.status, result))
         assert host.receiver.endpoint not in repr((host.redis.status, result))
         assert host.receiver.signals == ["logs", "logs"]  # The status action does not probe.

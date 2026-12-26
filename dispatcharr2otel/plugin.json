@@ -31,12 +31,66 @@
       "section": "sec_otlp"
     },
     {
+      "id": "otlp_metrics_endpoint",
+      "label": "OTLP/HTTP metrics endpoint",
+      "type": "string",
+      "default": "",
+      "placeholder": "https://collector.example/v1/metrics",
+      "help_text": "Optional full URL for metrics. Leave blank to append /v1/metrics to the base endpoint.",
+      "section": "sec_otlp"
+    },
+    {
+      "id": "otlp_logs_endpoint",
+      "label": "OTLP/HTTP logs endpoint",
+      "type": "string",
+      "default": "",
+      "placeholder": "https://collector.example/v1/logs",
+      "help_text": "Optional full URL for logs. Leave blank to append /v1/logs to the base endpoint.",
+      "section": "sec_otlp"
+    },
+    {
+      "id": "otlp_traces_endpoint",
+      "label": "OTLP/HTTP traces endpoint",
+      "type": "string",
+      "default": "",
+      "placeholder": "https://collector.example/v1/traces",
+      "help_text": "Optional full URL for traces. Leave blank to append /v1/traces to the base endpoint.",
+      "section": "sec_otlp"
+    },
+    {
       "id": "otlp_headers",
       "label": "OTLP headers",
       "type": "string",
       "input_type": "password",
       "default": "",
       "help_text": "Optional comma-separated key=value headers. Percent-encode commas in values. Use HTTPS for credentials.",
+      "section": "sec_otlp"
+    },
+    {
+      "id": "otlp_metrics_headers",
+      "label": "OTLP metrics headers",
+      "type": "string",
+      "input_type": "password",
+      "default": "",
+      "help_text": "Optional metrics-only key=value headers. Replace shared headers. Use HTTPS for credentials.",
+      "section": "sec_otlp"
+    },
+    {
+      "id": "otlp_logs_headers",
+      "label": "OTLP logs headers",
+      "type": "string",
+      "input_type": "password",
+      "default": "",
+      "help_text": "Optional logs-only key=value headers. Replace shared headers. Use HTTPS for credentials.",
+      "section": "sec_otlp"
+    },
+    {
+      "id": "otlp_traces_headers",
+      "label": "OTLP traces headers",
+      "type": "string",
+      "input_type": "password",
+      "default": "",
+      "help_text": "Optional traces-only key=value headers. Replace shared headers. Use HTTPS for credentials.",
       "section": "sec_otlp"
     },
     {
@@ -62,6 +116,24 @@
       "type": "file",
       "accept": ".pem,.crt",
       "default": "",
+      "section": "sec_otlp"
+    },
+    {
+      "id": "otlp_client_certificate",
+      "label": "TLS client certificate",
+      "type": "file",
+      "accept": ".pem,.crt",
+      "default": "",
+      "help_text": "Optional PEM certificate chain for mutual TLS. Set together with the client key.",
+      "section": "sec_otlp"
+    },
+    {
+      "id": "otlp_client_key",
+      "label": "TLS client key",
+      "type": "file",
+      "accept": ".pem,.key",
+      "default": "",
+      "help_text": "Unencrypted PEM private key for the client certificate.",
       "section": "sec_otlp"
     },
     {
@@ -325,7 +397,7 @@
     {
       "id": "exporter_status",
       "label": "OTLP Exporter Status",
-      "description": "Show the leader's last delivery attempts and whether exports are paused after an authentication failure.",
+      "description": "Show the leader's last delivery attempts and whether any signal is paused after an authentication failure.",
       "button_label": "View Status",
       "button_variant": "outline",
       "button_color": "blue"
