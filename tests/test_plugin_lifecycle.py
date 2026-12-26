@@ -23,6 +23,7 @@ from dispatcharr2otel import Plugin, __version__, _dispatcharr
 from dispatcharr2otel import plugin as runtime
 from dispatcharr2otel.otlp import DEFAULT_METRICS_PATH, StopEvent, signal_url
 from dispatcharr2otel.signals import _inproc, logs
+from tools.live_check_fixtures import Signal
 
 _SOURCE = "https://source.example/path"
 _HOST_ERROR = "synthetic-host-error-canary"
@@ -758,15 +759,8 @@ def test_settings_and_redis_failure_cleanup_do_not_expose_errors_or_stop_sibling
 def test_plugin_installs_and_removes_local_hooks_without_leadership(
     host: _Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    receivers: dict[str, Callable[..., None]] = {}
-
-    class Signal:
-        def connect(self, receiver: Callable[..., None], *, dispatch_uid: str, weak: bool) -> None:
-            receivers.setdefault(dispatch_uid, receiver)
-
-        def disconnect(self, *, dispatch_uid: str) -> None:
-            receivers.pop(dispatch_uid, None)
-
+    signal = Signal()
+    receivers = signal.receivers
     names = {
         "request_started",
         "request_finished",
@@ -776,7 +770,7 @@ def test_plugin_installs_and_removes_local_hooks_without_leadership(
         "task_postrun",
         "task_failure",
     }
-    monkeypatch.setattr(_inproc, "_load_signals", lambda: dict.fromkeys(names, Signal()))
+    monkeypatch.setattr(_inproc, "_load_signals", lambda: dict.fromkeys(names, signal))
     instance = Plugin()
     assert receivers.keys() == {f"dispatcharr2otel.{name}" for name in names}
     duplicate = Plugin()

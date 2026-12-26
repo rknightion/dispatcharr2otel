@@ -55,7 +55,10 @@ def _status(value: str, statuses: tuple[str, ...], *, active: bool) -> str:
 
 def collect_accounts(out: MetricBuffer, models: Models, config: RuntimeConfig) -> None:
     counts: Counter[str] = Counter(dict.fromkeys(_ACCOUNT_STATUSES, 0))
-    for account in models.M3UAccount.objects.exclude(name__iexact="custom"):
+    accounts = models.M3UAccount.objects.exclude(name__iexact="custom").annotate(
+        stream_count=_dispatcharr.count_related("streams")
+    )
+    for account in accounts:
         status = _status(account.status, _ACCOUNT_STATUSES, active=account.is_active)
         counts[status] += 1
         attrs: Attributes = (
@@ -70,9 +73,7 @@ def collect_accounts(out: MetricBuffer, models: Models, config: RuntimeConfig) -
         if config.include_source_urls and (host := _source_host(account.server_url)):
             attrs += ((sem.ATTR_SERVER_ADDRESS, host),)
         out.add(sem.METRIC_DISPATCHARR_M3U_ACCOUNT_STATUS, "{status}", 1, attrs)
-        out.add(
-            sem.METRIC_DISPATCHARR_M3U_ACCOUNT_STREAMS, "{stream}", account.streams.count(), attrs
-        )
+        out.add(sem.METRIC_DISPATCHARR_M3U_ACCOUNT_STREAMS, "{stream}", account.stream_count, attrs)
     for status, count in counts.items():
         out.add(
             sem.METRIC_DISPATCHARR_M3U_ACCOUNT_COUNT,

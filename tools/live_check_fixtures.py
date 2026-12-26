@@ -15,72 +15,116 @@ NOW = int(STAMP.timestamp())
 
 
 class Rows:
-    def __init__(self, rows):
+    def __init__(self, rows, *, on_query=None):
         self.rows = tuple(rows)
+        self.on_query = on_query
+        self.evaluated = False
+
+    def _clone(self, rows):
+        return Rows(rows, on_query=self.on_query)
+
+    def _query(self):
+        if self.on_query is not None:
+            self.on_query()
+        return self.rows
+
+    def _evaluate(self):
+        if not self.evaluated:
+            self._query()
+            self.evaluated = True
 
     def __iter__(self):
+        self._evaluate()
         return iter(self.rows)
 
     def __len__(self):
+        self._evaluate()
         return len(self.rows)
 
     def all(self):
-        return self
+        return self._clone(self.rows)
 
     def count(self):
-        return len(self)
+        return len(self.rows if self.evaluated else self._query())
 
     def first(self):
-        return next(iter(self), None)
+        return next(iter(self.rows if self.evaluated else self._query()), None)
 
     def iterator(self):
-        return iter(self)
+        return iter(self._query())
 
     def select_related(self, *_):
         return self
 
     def filter(self, **fields):
         fields.pop("custom_properties__xc_password__isnull", None)
-        high = fields.pop("id__gt", 0)
-        return Rows(
+        high = fields.pop("id__gt", None)
+        return self._clone(
             row
-            for row in self
-            if getattr(row, "id", 1) > high and all(getattr(row, k) == v for k, v in fields.items())
+            for row in self.rows
+            if (high is None or row.id > high)
+            and all(
+                getattr(row, key.removesuffix("__in")) in value
+                if key.endswith("__in")
+                else getattr(row, key) == value
+                for key, value in fields.items()
+            )
+        )
+
+    def annotate(self, **expressions):
+        return self._clone(
+            Row(**(vars(row) | {key: expr(row) for key, expr in expressions.items()}))
+            for row in self.rows
         )
 
     def exclude(self, **fields):
-        return Rows(
+        return self._clone(
             row
-            for row in self
+            for row in self.rows
             if not any(
                 (
-                    row.m3u_account.name.lower()
+                    str(getattr(getattr(row, "m3u_account", None), "name", "")).casefold()
                     if key == "m3u_account__name__iexact"
-                    else getattr(row, key.removesuffix("__iexact"), None)
+                    else str(getattr(row, key.removesuffix("__iexact"), "")).casefold()
+                    if key.endswith("__iexact")
+                    else getattr(row, key, None)
                 )
-                == value
+                == (value.casefold() if key.endswith("__iexact") else value)
                 for key, value in fields.items()
             )
         )
 
     def values_list(self, *fields, flat=False):
-        return Rows(
+        return self._clone(
             getattr(row, fields[0]) if flat else tuple(getattr(row, k) for k in fields)
-            for row in self
+            for row in self.rows
         )
 
     def in_bulk(self, keys, *, field_name="id"):
-        return {getattr(row, field_name): row for row in self if getattr(row, field_name) in keys}
+        if not keys:
+            return {}
+        return {
+            getattr(row, field_name): row
+            for row in self._query()
+            if getattr(row, field_name) in keys
+        }
 
-    def order_by(self, field):
-        return Rows(sorted(self, key=lambda row: getattr(row, field)))
+    def order_by(self, field=None):
+        return self._clone(
+            sorted(self.rows, key=lambda row: getattr(row, field)) if field else self.rows
+        )
 
     def values(self, *fields):
         return [{key: getattr(row, key) for key in fields} for row in self]
 
 
-def _model(*rows):
+def model(*rows):
     return Row(objects=Rows(rows))
+
+
+def count_related(relation):
+    # The aggregate reads related rows within the parent query, not via their manager.
+    return lambda row: len(getattr(row, relation).rows)
 
 
 # Source row names and a selection of non-empty details, not OTLP records.
@@ -132,13 +176,13 @@ def models():
         catchup_days=2,
     )
     return Row(
-        Channel=_model(channel),
-        ChannelGroup=_model(group),
-        ChannelStream=_model(
+        Channel=model(channel),
+        ChannelGroup=model(group),
+        ChannelStream=model(
             Row(channel_id=1, stream_id=2, order=0), Row(channel_id=1, stream_id=3, order=1)
         ),
-        M3UAccount=_model(account),
-        M3UAccountProfile=_model(
+        M3UAccount=model(account),
+        M3UAccountProfile=model(
             Row(
                 id=4,
                 name="Example Profile",
@@ -147,10 +191,10 @@ def models():
                 custom_properties={"user_info": {"exp_date": str(NOW + 1000)}},
             )
         ),
-        EPGSource=_model(
+        EPGSource=model(
             Row(name="Example EPG", source_type="xmltv", status="idle", is_active=True, priority=1)
         ),
-        User=_model(
+        User=model(
             Row(
                 id=7,
                 username="example-viewer",
@@ -160,11 +204,11 @@ def models():
                 is_active=True,
             )
         ),
-        PluginConfig=_model(Row(key="example-plugin", version="1.0.0", enabled=True)),
-        PluginRepo=_model(Row(name="Example Repo", last_fetched=STAMP)),
-        Movie=_model(Row(uuid=CONTENT, custom_properties={"video": {"codec_name": "hevc"}})),
-        Episode=_model(),
-        SystemEvent=_model(
+        PluginConfig=model(Row(key="example-plugin", version="1.0.0", enabled=True)),
+        PluginRepo=model(Row(name="Example Repo", last_fetched=STAMP)),
+        Movie=model(Row(uuid=CONTENT, custom_properties={"video": {"codec_name": "hevc"}})),
+        Episode=model(),
+        SystemEvent=model(
             *(
                 Row(
                     id=i,
@@ -265,6 +309,8 @@ class Redis:
                 "client_user_agent": "Plex/1",
                 "user_id": "7",
             },
+            # A second hash exercises a batched read without adding an active stream.
+            "vod_persistent_connection:idle-example": {"active_streams": "0"},
         }
         self.values = {
             "channel_stream:1": "3",
@@ -330,15 +376,17 @@ class Redis:
     def llen(self, key):
         return {"celery": 9, "plugins": 4, "dvr": 2}[key]
 
-    def pipeline(self, *, transaction):
-        if not transaction:
-            raise ValueError("Fixture requires Redis transactions")
-        return Pipeline(self.lists)
+    def pipeline(self, *, transaction=True):
+        # With or without MULTI, redis-py queues commands until execution.
+        return Pipeline(self.lists, reads={"get": self.get, "hgetall": self.hgetall})
 
 
 class Pipeline:
-    def __init__(self, lists):
+    """Queue commands until execute, then return replies in their queued order."""
+
+    def __init__(self, lists, *, reads=None):
         self.lists = lists
+        self.reads = reads or {}
         self.commands = []
 
     def __enter__(self):
@@ -354,29 +402,35 @@ class Pipeline:
 
         return enqueue
 
-    def execute(self):
-        results = []
-        for command, (key, *args) in self.commands:
-            items = self.lists.setdefault(key, [])
-            match command:
-                case "rpush":
-                    items.extend(args)
-                    results.append(len(items))
-                case "lrange" | "ltrim":
-                    first, last = args
-                    selected = items[first : last + 1 if last != -1 else None]
-                    if command == "ltrim":
-                        items[:] = selected
-                        results.append(True)
-                    else:
-                        results.append(selected)
-                case "llen":
-                    results.append(len(items))
-                case "expire":
-                    results.append(True)
-                case _:
-                    raise ValueError(f"Unexpected Redis command {command}")
-        return results
+    def execute(self, *, raise_on_error=True):
+        # The fixture has no in-band Redis response errors. Unknown commands are
+        # fixture mistakes, so still raise for those regardless of this option.
+        try:
+            return [self.run_command(command, *args) for command, args in self.commands]
+        finally:
+            self.commands.clear()
+
+    def run_command(self, command, key, *args):
+        if command in self.reads:
+            return self.reads[command](key, *args)
+        items = self.lists.setdefault(key, [])
+        match command:
+            case "rpush":
+                items.extend(args)
+                return len(items)
+            case "lrange" | "ltrim":
+                first, last = args
+                selected = items[first : last + 1 if last != -1 else None]
+                if command == "ltrim":
+                    items[:] = selected
+                    return True
+                return selected
+            case "llen":
+                return len(items)
+            case "expire":
+                return True
+            case _:
+                raise ValueError(f"Unexpected Redis command {command}")
 
 
 class Signal:
@@ -384,11 +438,11 @@ class Signal:
         self.receivers = {}
 
     def connect(self, receiver, *, dispatch_uid, weak):
-        self.receivers[dispatch_uid] = receiver
+        self.receivers.setdefault(dispatch_uid, receiver)
 
     def disconnect(self, *, dispatch_uid):
         return self.receivers.pop(dispatch_uid, None) is not None
 
     def send(self, **kwargs):
-        for receiver in self.receivers.values():
+        for receiver in tuple(self.receivers.values()):
             receiver(**kwargs)
