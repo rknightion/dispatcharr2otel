@@ -392,7 +392,8 @@ def test_otlp_diagnostics_warning_not_repeated_on_every_tick(
         record.getMessage() for record in caplog.records if record.levelno == logging.WARNING
     ]
     assert len(warnings) == 1
-    assert "otlp_headers" in warnings[0] and "paused" in warnings[0]
+    assert "OTLP headers" in warnings[0] and "paused" in warnings[0]
+    assert "otlp_headers" not in warnings[0]
     assert "synthetic-header-canary" not in caplog.text
     assert not host.receiver.received
 
