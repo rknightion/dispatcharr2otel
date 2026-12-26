@@ -45,7 +45,7 @@ def test_manifest_settings_and_runtime_defaults_agree() -> None:
         "channel_aggregate",
         "full_client_id",
     }
-    assert [action["id"] for action in plugin.actions] == ["test_connection"]
+    assert [action["id"] for action in plugin.actions] == ["test_connection", "exporter_status"]
 
 
 def test_parse_getter_settings_and_resource_identity(tmp_path: Path) -> None:

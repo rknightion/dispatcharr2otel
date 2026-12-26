@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
+from datetime import UTC, datetime
 from threading import Event, Lock
 from time import monotonic
 from typing import Any, ClassVar
+from uuid import uuid4
 
 from . import _dispatcharr, otlp
 from ._metadata import MANIFEST, VERSION
@@ -20,8 +23,18 @@ from .state import StateData, StateStore
 
 _LOG = logging.getLogger(__name__)
 _SETTINGS_SECONDS = 5.0
+_INVALID_SETTINGS_LOG_SECONDS = 300.0
 _FLAG_SECONDS = 15.0
 _FLUSH_SECONDS = 1.5
+_EXPORTER_STATUS_KEY = "dispatcharr2otel:exporter_status"
+_EXPORTER_STATUS_SECONDS = 10.0
+_EXPORTER_STATUS_TTL = 30
+_DELETE_OWN_STATUS = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
 _SETTINGS_UNAVAILABLE = RuntimeConfig(validation_error="Could not read current plugin settings.")
 
 
@@ -37,6 +50,59 @@ def _poll_host[T](read: Callable[[], T], fallback: T) -> T:
             _dispatcharr.close_old_connections()
 
 
+def _status_time(value: object) -> str:
+    if value is None:
+        return "none"
+    if type(value) is not int or value <= 0:
+        raise ValueError("Invalid export timestamp.")
+    return datetime.fromtimestamp(value, tz=UTC).isoformat().replace("+00:00", "Z")
+
+
+def _exporter_status() -> dict[str, Any]:
+    client = _poll_host(_dispatcharr.get_redis_client, None)
+    with suppress(Exception):  # Redis errors and malformed data must not reach the action caller.
+        raw = client.get(_EXPORTER_STATUS_KEY) if client is not None else None
+        if raw and len(raw) <= 2048:
+            snapshot = json.loads(raw)
+            paused = snapshot["auth_paused"]
+            if type(paused) is not bool:
+                raise ValueError("Invalid auth pause flag.")
+            summary = [
+                "OTLP exports are paused after an authentication failure."
+                if paused
+                else "OTLP exports are not paused for authentication."
+            ]
+            signals: dict[str, Any] = {}
+            for signal in otlp.SIGNALS:
+                entry = snapshot["signals"][signal]
+                success, failure = entry["last_success"], entry["last_failure"]
+                code = entry["failure_code"]
+                cause = otlp.delivery_failure_message(code) if isinstance(code, str) else None
+                if (failure is not None and cause is None) or (
+                    failure is None and code is not None
+                ):
+                    raise ValueError("Invalid export failure cause.")
+                success_time, failure_time = _status_time(success), _status_time(failure)
+                signals[signal] = {
+                    "last_success": success,
+                    "last_failure": failure,
+                    "failure_cause": cause,
+                }
+                detail = f"last success {success_time}, last failure {failure_time}"
+                if cause:
+                    detail += f" ({cause})"
+                if success is None and failure is None:
+                    detail = "no delivery attempts recorded"
+                summary.append(f"{signal.capitalize()}: {detail}.")
+            return {
+                "status": "ok",
+                "message": " ".join(summary),
+                "auth_paused": paused,
+                "signals": signals,
+            }
+    return {"status": "error", "message": "OTLP exporter status is unavailable."}
+
+
 @dataclass
 class _Generation:
     """Lease ownership survives service exit until the host reports leadership lost."""
@@ -44,6 +110,8 @@ class _Generation:
     lock: Lock
     active: bool = True
     redis: _dispatcharr.RedisClient | None = None
+    status_owner: str = field(default_factory=lambda: uuid4().hex)
+    status_payload: str | None = None
 
 
 @dataclass(frozen=True)
@@ -133,6 +201,8 @@ class _LeaderService:
         self.reconciled = _SpanDelivery()
         self.flag: bool | None = None
         self.next_flag = float("-inf")
+        self.next_status = float("-inf")
+        self.status_paused: bool | None = None
         self.trace_failed = False
 
     def _commit(self, **changes: Any) -> bool:
@@ -196,6 +266,33 @@ class _LeaderService:
             if not enable and self.flag is False:
                 return
             self.flag = enable if set_inprocess_enabled(client, enable) else None
+
+    def _publish_status(self) -> None:
+        generation = self.generation
+        client = generation.redis
+        if client is None:
+            return
+        now = monotonic()
+        paused, signals = self.exporter.delivery_snapshot()
+        if now < self.next_status and paused is self.status_paused:
+            return
+        # Publish auth changes immediately, otherwise refresh at most once per interval.
+        self.next_status, self.status_paused = now + _EXPORTER_STATUS_SECONDS, paused
+        payload = json.dumps(
+            {
+                "generation": generation.status_owner,
+                "auth_paused": paused,
+                "signals": {signal: asdict(status) for signal, status in signals.items()},
+            },
+            separators=(",", ":"),
+        )
+        with generation.lock, suppress(Exception):  # A Redis failure cannot stop export.
+            if (
+                generation.active
+                and not self.stop.host.is_set()
+                and client.set(_EXPORTER_STATUS_KEY, payload, ex=_EXPORTER_STATUS_TTL)
+            ):
+                generation.status_payload = payload
 
     def _metrics_tick(self) -> None:
         if self.config.enable_metrics:
@@ -299,7 +396,7 @@ class _LeaderService:
             )
 
     def run(self) -> None:
-        last_metrics = last_logs = float("-inf")
+        last_metrics = last_logs = next_settings_warning = float("-inf")
         try:
             while not self.stop.is_set():
                 config = _poll_host(lambda: parse_settings(self.context), _SETTINGS_UNAVAILABLE)
@@ -313,7 +410,11 @@ class _LeaderService:
                 if now >= last_logs + config.log_poll_interval_seconds:
                     last_logs = now
                     work.extend((self._file_tick, self._event_tick, self._bridge_tick))
-                if not config.validation_error:
+                if config.validation_error:
+                    if now >= next_settings_warning:
+                        _LOG.warning("OTLP exports are paused: %s", config.validation_error)
+                        next_settings_warning = now + _INVALID_SETTINGS_LOG_SECONDS
+                else:
                     work.append(self._reconcile_tick)
                     for tick in work:
                         if self.stop.is_set():
@@ -324,6 +425,7 @@ class _LeaderService:
                             _LOG.warning(
                                 "Telemetry tick failed: %s", getattr(tick, "__name__", "collector")
                             )
+                self._publish_status()
                 wake = min(
                     now + _SETTINGS_SECONDS,
                     last_metrics + config.metrics_interval_seconds,
@@ -374,10 +476,15 @@ class Plugin:
             raise RuntimeError("Could not start the telemetry service.") from None
 
     def _release_leader(self) -> None:
-        # Caller holds _lock. Retired targets cannot publish a flag or save a cursor.
+        # Caller holds _lock. Retired targets cannot publish or save a cursor.
         if generation := self._generation:
             generation.active = False
             set_inprocess_enabled(generation.redis, False)
+            with suppress(Exception):  # If cleanup fails, the snapshot expires on its own.
+                # Another process may already have taken over after lease expiry.
+                evaluate = getattr(generation.redis, "eval", None)
+                if generation.status_payload is not None and callable(evaluate):
+                    evaluate(_DELETE_OWN_STATUS, 1, _EXPORTER_STATUS_KEY, generation.status_payload)
             self._generation = None
 
     def on_leader_lost(self, context: dict[str, Any]) -> None:
@@ -393,7 +500,9 @@ class Plugin:
         self._hooks.stop()
 
     def run(self, action: str, params: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
-        """Probe the configured collector on request. No profiles are exposed."""
+        """Run a metrics connection probe or read the leader's delivery status."""
+        if action == "exporter_status":
+            return _exporter_status()
         if action != "test_connection":
             return {"status": "error", "message": "Unknown plugin action."}
         try:

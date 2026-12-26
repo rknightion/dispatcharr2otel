@@ -321,6 +321,14 @@
       "button_label": "Test Connection",
       "button_variant": "outline",
       "button_color": "blue"
+    },
+    {
+      "id": "exporter_status",
+      "label": "OTLP Exporter Status",
+      "description": "Show the leader's last delivery attempts and whether exports are paused after an authentication failure.",
+      "button_label": "View Status",
+      "button_variant": "outline",
+      "button_color": "blue"
     }
   ]
 }

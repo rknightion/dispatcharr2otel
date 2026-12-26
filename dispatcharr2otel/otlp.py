@@ -10,7 +10,7 @@ import time
 from bisect import bisect_left
 from collections.abc import Buffer, Callable, Iterable, Iterator, Sequence
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC
 from email.message import Message
 from email.utils import parsedate_to_datetime
@@ -63,6 +63,7 @@ DURATION_BOUNDS: Final = (
 AttrValue = str | int | float | bool
 Attributes = tuple[tuple[str, AttrValue], ...]
 Signal = Literal["metrics", "logs", "traces"]
+SIGNALS: Final[tuple[Signal, ...]] = ("metrics", "logs", "traces")
 DropReason = Literal["http_4xx", "http_5xx", "network", "timeout", "redis_overflow", "oversized"]
 
 
@@ -443,6 +444,15 @@ class ExporterStats:
 
 
 @dataclass(frozen=True)
+class ExportSignalStatus:
+    """Times of completed delivery attempts, in Unix seconds. Never records inputs."""
+
+    last_success: int | None = None
+    last_failure: int | None = None
+    failure_code: str | None = None
+
+
+@dataclass(frozen=True)
 class _Attempt:
     ok: bool = False
     reason: DropReason | None = None
@@ -450,7 +460,7 @@ class _Attempt:
     retryable: bool = False
     rejected: int = 0
     retry_after: float = 0.0
-    # Log-only sub-cause of a "network" failure; the published drop reason stays "network".
+    # Diagnostic sub-cause of a "network" failure; the drop reason stays "network".
     detail: str | None = None
 
 
@@ -696,9 +706,9 @@ def _failure_cause(result: _Attempt) -> tuple[str, str] | None:
     None means the attempt was abandoned for shutdown, which is not a failure to report.
     """
     if result.status in (401, 403):
-        return f"http_{result.status}", (
-            f"HTTP {result.status}, the receiver rejected the credentials;"
-            " exports are paused until the OTLP settings change"
+        return (
+            f"http_{result.status}",
+            f"HTTP {result.status}, the receiver rejected the credentials",
         )
     if result.status == 429:
         return "http_429", "HTTP 429, the receiver is rate limiting"
@@ -712,6 +722,23 @@ def _failure_cause(result: _Attempt) -> tuple[str, str] | None:
         if result.detail in _NETWORK_CAUSES:
             return f"network_{result.detail}", _NETWORK_CAUSES[result.detail]
         return "network", "network error"
+    return None
+
+
+def delivery_failure_message(code: str) -> str | None:
+    """Render a persisted cause code without returning arbitrary Redis text."""
+    if code.startswith("network_"):
+        return _NETWORK_CAUSES.get(code.removeprefix("network_"))
+    if code.startswith("http_"):
+        status = code.removeprefix("http_")
+        if len(status) == 3 and status.isascii() and status.isdecimal() and status[0] != "0":
+            cause = _failure_cause(_Attempt(status=int(status)))
+            return cause[1] if cause else None
+    if code == "rejected":
+        return "the receiver rejected items"
+    if code in {"network", "timeout"}:
+        cause = _failure_cause(_Attempt(reason="network" if code == "network" else "timeout"))
+        return cause[1] if cause else None
     return None
 
 
@@ -742,6 +769,7 @@ class OtlpHttpExporter:
         self._oversized = 0
         self._failure_logged: dict[tuple[Signal, str], float] = {}
         self._unrecovered: set[Signal] = set()
+        self._delivery = {signal: ExportSignalStatus() for signal in SIGNALS}
 
     def update_config(self, config: RuntimeConfig, resource_attrs: Attributes) -> None:
         """Replace settings and resource; only a settings change clears auth pause."""
@@ -772,6 +800,10 @@ class OtlpHttpExporter:
             self._rejected,
             self._oversized,
         )
+
+    def delivery_snapshot(self) -> tuple[bool, dict[Signal, ExportSignalStatus]]:
+        """Return the current auth pause and last completed attempts for the leader to publish."""
+        return self._auth_paused, self._delivery.copy()
 
     def export_metrics(self, series: Sequence[MetricSeries], stop_event: StopEvent) -> bool:
         """Return True only if all datapoints were acknowledged."""
@@ -925,6 +957,8 @@ class OtlpHttpExporter:
             return
         self._failure_logged[(signal, key)] = now
         self._unrecovered.add(signal)
+        if result.status in (401, 403):
+            message += "; exports are paused until the OTLP settings change"
         _LOG.warning("OTLP %s export failed: %s", signal, message)
 
     def _send(
@@ -943,6 +977,16 @@ class OtlpHttpExporter:
         if result.ok or error_type:
             elapsed = time.monotonic() - started
             observe_duration(self._operations, (signal, error_type), elapsed)
+        if result.ok:
+            self._delivery[signal] = replace(
+                self._delivery[signal], last_success=time.time_ns() // 1_000_000_000
+            )
+        elif cause := _failure_cause(result):
+            self._delivery[signal] = replace(
+                self._delivery[signal],
+                last_failure=time.time_ns() // 1_000_000_000,
+                failure_code=cause[0],
+            )
         self._log_outcome(signal, result)
         return result
 
@@ -1075,10 +1119,14 @@ def test_connection(config: RuntimeConfig) -> dict[str, str]:
         return {"status": "error", "message": error}
     result = exporter._post(DEFAULT_METRICS_PATH, exporter._compress(b""), probe=True)
     if result.ok:
-        return {"status": "ok", "message": "The collector accepted an empty OTLP metrics request."}
-    if result.status in (401, 403):
         return {
-            "status": "error",
-            "message": "The collector denied access. Check OTLP credentials.",
+            "status": "ok",
+            "message": (
+                "The collector accepted an empty OTLP metrics request. This test does not resume "
+                "exports paused after an authentication failure. They resume on a settings change "
+                "or plugin reload."
+            ),
         }
-    return {"status": "error", "message": "The collector did not accept the OTLP metrics request."}
+    cause = _failure_cause(result)
+    detail = cause[1] if cause else "unknown failure"
+    return {"status": "error", "message": f"The OTLP metrics request failed: {detail}."}

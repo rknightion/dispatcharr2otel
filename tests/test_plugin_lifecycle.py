@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import socket
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import suppress
@@ -95,8 +97,19 @@ class _Redis:
     operations: list[tuple[str, int | None]] = field(default_factory=list)
     envelopes: list[str] = field(default_factory=list)
     drained: int = 0
+    now: float = 0
+    status: tuple[float, str] | None = None
+
+    def get(self, key: str) -> str | None:
+        assert key == "dispatcharr2otel:exporter_status"
+        if self.status and self.now < self.status[0]:
+            return self.status[1]
+        return None
 
     def set(self, key: str, value: str, *, ex: int) -> bool:
+        if key == "dispatcharr2otel:exporter_status":
+            self.status = (self.now + ex, value)
+            return True
         assert key == "dispatcharr2otel:inproc_enabled"
         self.flag = value
         self.operations.append(("set", ex))
@@ -107,6 +120,13 @@ class _Redis:
         self.flag = None
         self.operations.append(("delete", None))
         return 1
+
+    def eval(self, script: str, keys: int, key: str, expected: str) -> int:
+        assert keys == 1 and key == "dispatcharr2otel:exporter_status"
+        if self.get(key) == expected:
+            self.status = None
+            return 1
+        return 0
 
     def pipeline(self, *, transaction: bool) -> Any:
         assert transaction
@@ -251,7 +271,7 @@ def test_plugin_metadata_matches_package_version() -> None:
     assert plugin.version == __version__
     assert plugin.name == "Dispatcharr2OTel"
     assert isinstance(plugin.fields, list) and plugin.fields
-    assert [action["id"] for action in plugin.actions] == ["test_connection"]
+    assert [action["id"] for action in plugin.actions] == ["test_connection", "exporter_status"]
 
 
 def test_reacquire_ignores_a_stale_host_target_and_reserves_one_service(
@@ -308,6 +328,166 @@ def test_run_checks_connection_on_the_wire_and_has_no_profile_action(
         "message": "Unknown plugin action.",
     }
     assert plugin.run("does_not_exist", {}, {"settings": {}})["status"] == "error"
+
+
+@pytest.mark.parametrize(
+    ("failure", "cause"),
+    [("refused", "connection refused"), ("dns", "DNS lookup failed"), ("404", "HTTP 404")],
+)
+def test_otlp_diagnostics_connection_failure(
+    host: _Runtime, monkeypatch: pytest.MonkeyPatch, failure: str, cause: str
+) -> None:
+    host.settings["otlp_headers"] = "Authorization=Bearer synthetic-header-canary"
+    with socket.socket() as not_listening:
+        if failure == "refused":
+            not_listening.bind(("localhost", 0))
+            address, port = not_listening.getsockname()
+            host.settings["otlp_endpoint"] = f"http://{address}:{port}/synthetic-path"
+        elif failure == "dns":
+
+            def fail_lookup(*args: object, **kwargs: object) -> Any:
+                raise socket.gaierror(socket.EAI_NONAME, _HOST_ERROR)
+
+            monkeypatch.setattr(socket, "getaddrinfo", fail_lookup)
+            host.settings["otlp_endpoint"] = "http://synthetic.invalid/synthetic-path"
+        else:
+            host.settings["otlp_endpoint"] += "/synthetic-path"
+            host.receiver.statuses.append(404)
+        result = Plugin().run("test_connection", {}, host.context())
+
+    assert result["status"] == "error"
+    assert cause in result["message"]
+    assert all(
+        marker not in result["message"]
+        for marker in ("http://", "synthetic-path", "synthetic-header-canary", _HOST_ERROR)
+    )
+
+
+@pytest.mark.parametrize("suffix", ["/v1/metrics", "/v1/logs/", "/v1/traces"])
+def test_otlp_diagnostics_signal_suffix(host: _Runtime, suffix: str) -> None:
+    host.settings["otlp_endpoint"] += "/synthetic-prefix" + suffix
+    result = Plugin().run("test_connection", {}, host.context())
+    assert result["status"] == "error"
+    assert suffix.rstrip("/") in result["message"] and "base URL" in result["message"]
+    assert "synthetic-prefix" not in result["message"]
+    assert not host.receiver.received
+
+
+def test_otlp_diagnostics_warning_not_repeated_on_every_tick(
+    host: _Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    host.settings["otlp_headers"] = "synthetic-header-canary"
+    host.file.write_bytes(_FILE_LINE)
+    instance = Plugin()
+    context = host.context()
+    instance.on_leader_acquired(context)
+    (target,) = host.targets
+    try:
+        _drive(target, monkeypatch, lambda: None, lambda: None, lambda: None)
+    finally:
+        instance.stop(context)
+
+    warnings = [
+        record.getMessage() for record in caplog.records if record.levelno == logging.WARNING
+    ]
+    assert len(warnings) == 1
+    assert "otlp_headers" in warnings[0] and "paused" in warnings[0]
+    assert "synthetic-header-canary" not in caplog.text
+    assert not host.receiver.received
+
+
+def test_otlp_diagnostics_probe_success_does_not_resume_auth_pause(
+    host: _Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.file.write_bytes(_FILE_LINE)
+    host.receiver.statuses.append(401)
+    instance = Plugin()
+    context = host.context()
+    instance.on_leader_acquired(context)
+    (target,) = host.targets
+    results: list[dict[str, Any]] = []
+
+    def probe() -> None:
+        assert host.receiver.signals == ["logs"]
+        results.append(instance.run("test_connection", {}, context))
+
+    try:
+        _drive(target, monkeypatch, probe, lambda: None)
+    finally:
+        instance.stop(context)
+
+    assert host.receiver.signals == ["logs", "metrics"]
+    (result,) = results
+    assert result["status"] == "ok"
+    assert "settings change" in result["message"] and "plugin reload" in result["message"]
+
+
+def test_exporter_status_reports_delivery_and_auth_pause_to_a_different_worker(
+    host: _Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.file.write_bytes(_FILE_LINE)
+    host.settings["otlp_headers"] = "Authorization=Bearer synthetic-header-canary"
+    host.receiver.statuses.extend([204, 401])
+    follower = Plugin()
+    leader = Plugin()
+    context = host.context()
+    leader.on_leader_acquired(context)
+    (target,) = host.targets
+
+    def delivered() -> None:
+        result = follower.run("exporter_status", {}, {})
+        assert result["status"] == "ok" and result["auth_paused"] is False
+        assert result["signals"]["logs"]["last_success"] > 0
+        assert result["signals"]["logs"]["last_failure"] is None
+        with host.file.open("ab") as stream:
+            stream.write(_FILE_LINE)
+
+    def rejected() -> None:
+        result = follower.run("exporter_status", {}, {})
+        assert result["status"] == "ok" and result["auth_paused"] is True
+        assert result["signals"].keys() == {"metrics", "logs", "traces"}
+        log_status = result["signals"]["logs"]
+        assert 0 < log_status["last_success"] <= log_status["last_failure"]
+        assert "HTTP 401" in log_status["failure_cause"]
+        assert "paused" in result["message"] and "HTTP 401" in result["message"]
+        assert "synthetic-header-canary" not in repr((host.redis.status, result))
+        assert host.receiver.endpoint not in repr((host.redis.status, result))
+        assert host.receiver.signals == ["logs", "logs"]  # The status action does not probe.
+
+    try:
+        _drive(target, monkeypatch, delivered, rejected)
+        leader.on_leader_lost(context)
+        result = follower.run("exporter_status", {}, {})
+        assert result["status"] == "error" and "unavailable" in result["message"]
+    finally:
+        leader.stop(context)
+        follower.stop({})
+
+
+def test_exporter_status_is_unavailable_without_a_fresh_snapshot(
+    host: _Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    leader, follower = Plugin(), Plugin()
+    context = host.context()
+    assert "unavailable" in follower.run("exporter_status", {}, {})["message"]
+    leader.on_leader_acquired(context)
+    (target,) = host.targets
+    try:
+        _drive(target, monkeypatch, lambda: None)
+        assert follower.run("exporter_status", {}, {})["status"] == "ok"
+        key = "dispatcharr2otel:exporter_status"
+        snapshot = json.loads(host.redis.get(key) or "{}")
+        host.redis.now += 60  # Simulate a lost worker without a teardown callback.
+        result = follower.run("exporter_status", {}, {})
+        assert result["status"] == "error" and "unavailable" in result["message"]
+
+        snapshot["signals"]["logs"].update(last_failure=1, failure_code=_HOST_ERROR)
+        host.redis.set(key, json.dumps(snapshot), ex=1)
+        result = follower.run("exporter_status", {}, {})
+        assert result["status"] == "error" and _HOST_ERROR not in repr(result)
+    finally:
+        leader.stop(context)
+        follower.stop({})
 
 
 def test_file_and_event_acks_keep_independent_durable_progress_and_only_retry_remainders(
