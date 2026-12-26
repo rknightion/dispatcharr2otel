@@ -130,6 +130,7 @@ def _payloads(directory: Path) -> tuple[dict[str, bytes], dict[str, Counter[str]
     path.write_text(f"2026-01-01 00:00:00,000 INFO example.logger {FILE_BODY}\n", encoding="utf-8")
     with (
         patch.object(_dispatcharr, "load_models", return_value=fixture.models()),
+        patch.object(_dispatcharr, "count_related", fixture.count_related),
         patch.object(_dispatcharr, "dispatcharr_version", return_value="0.34.1"),
         patch.object(_dispatcharr, "close_old_connections"),
         patch.object(_dispatcharr, "get_redis_client", return_value=redis),
