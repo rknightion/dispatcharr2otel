@@ -171,13 +171,13 @@ GREEN = {"color": "green", "value": None}
 TEXT = {"color": "text", "value": None}
 RED0 = [GREEN, {"color": "red", "value": 1}]
 
-LEGEND_RIGHT = {
+LEGEND_TABLE = {
     "calcs": ["lastNotNull", "max"],
     "displayMode": "table",
-    "placement": "right",
     "showLegend": True,
-    "width": 280,
 }
+LEGEND_RIGHT = {**LEGEND_TABLE, "placement": "right", "width": 280}
+LEGEND_BOTTOM = {**LEGEND_TABLE, "placement": "bottom"}
 
 
 def stat(
@@ -277,6 +277,8 @@ def table(title, queries, *, rename=None, description="", overrides=None, sort=N
 
 def bargauge(title, expr, legend, *, unit="none", steps=None, description="", maxval=None):
     defaults = {
+        # Grafana hides the name of a lone gauge unless the panel sets a display name.
+        "displayName": legend.replace("{{", "${__field.labels.").replace("}}", "}"),
         "unit": unit,
         "thresholds": thresholds(steps or [GREEN]),
         "mappings": [],
@@ -290,8 +292,10 @@ def bargauge(title, expr, legend, *, unit="none", steps=None, description="", ma
         "orientation": "horizontal",
         "showUnfilled": True,
         "valueMode": "color",
-        "namePlacement": "left",
-        "sizing": "auto",
+        "namePlacement": "auto",
+        "sizing": "manual",
+        "minVizHeight": 24,
+        "maxVizHeight": 48,
         "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
     }
     return _panel(title, "bargauge", opts, defaults, [q(expr, legend, instant=True)], description)
@@ -338,6 +342,9 @@ def grid(rows):
     for height, cells in rows:
         x = 0
         for name, width in cells:
+            viz = _elements[name]["spec"]["vizConfig"]
+            if viz["group"] == "timeseries" and width <= 12:
+                viz["spec"]["options"]["legend"] = LEGEND_BOTTOM
             items.append(
                 {
                     "kind": "GridLayoutItem",
@@ -569,12 +576,13 @@ s_buffer = ts(
         )
     ],
     unit="percentunit",
-    description="Buffering speed relative to real time; below 100% means the source is falling behind.",
+    description="Buffering speed relative to real time; below 100% means the source is falling behind. Requires a stream profile that runs FFmpeg.",
 )
 s_fps = ts(
     "Frames per second",
     [q(f'{{__name__=~"dispatcharr_stream_fps.*", {SEL}}}', "{{dispatcharr_channel_name}}")],
     unit="fps",
+    description="Requires a stream profile that runs FFmpeg.",
 )
 s_failover = ts(
     "Failover index and available sources",
@@ -794,6 +802,9 @@ e_refresh = ts(
 # Channels and plugins
 # ---------------------------------------------------------------------------
 
+CHANNEL_DETAIL = "Enable 'Per-channel source information' in Dispatcharr2OTel."
+CHANNEL_COUNT_DETAIL = f"{CHANNEL_DETAIL} If the metric is absent, the count shows zero."
+
 ch_count = stat("Channels", f"max(dispatcharr_channel_count{{{SEL}}})")
 ch_groups = stat("Channel groups", f"max(dispatcharr_channel_group_count{{{SEL}}})")
 ch_nosrc = stat(
@@ -801,11 +812,12 @@ ch_nosrc = stat(
     f"count(dispatcharr_channel_sources{{{SEL}}} == 0) or vector(0)",
     steps=[GREEN, {"color": "orange", "value": 1}],
     colormode="background",
-    description="Channels with no stream source configured; they cannot play.",
+    description=f"Channels with no stream source configured; they cannot play. {CHANNEL_COUNT_DETAIL}",
 )
 ch_catchup = stat(
     "Channels with catch-up",
     f"count(dispatcharr_channel_catchup_window_days{{{SEL}}} > 0) or vector(0)",
+    description=CHANNEL_COUNT_DETAIL,
 )
 pl_enabled = stat(
     "Plugins enabled",
@@ -839,12 +851,13 @@ ch_tbl = table(
             ],
         }
     ],
-    description="Per-channel source counts. Needs 'Per-channel source information' on in the plugin.",
+    description=f"Per-channel source counts. {CHANNEL_DETAIL}",
 )
 ch_groups_bar = bargauge(
     "Channels per group",
     f"count by (dispatcharr_channel_group) (dispatcharr_channel_sources{{{SEL}}})",
     "{{dispatcharr_channel_group}}",
+    description=CHANNEL_DETAIL,
 )
 pl_tbl = table(
     "Installed plugins",
@@ -899,11 +912,15 @@ pl_repo = table(
 # Users and integrations
 # ---------------------------------------------------------------------------
 
+USER_DETAIL = (
+    "Covers active users with an Xtream password. Enable 'Per-user statistics' in Dispatcharr2OTel."
+)
+
 u_tbl = table(
     "Xtream users",
     [q(f"dispatcharr_user_stream_limit{{{SEL}}}", table=True)],
     rename={"user_name": "User", "Value": "Stream limit"},
-    description="Active users with an Xtream password, like the reference exporter. Needs 'Per-user statistics' on.",
+    description=USER_DETAIL,
 )
 u_active = ts(
     "Active streams per user",
@@ -911,6 +928,7 @@ u_active = ts(
         q(f"dispatcharr_user_active_streams{{{SEL}}}", "{{user_name}}"),
         q(f"dispatcharr_user_stream_limit{{{SEL}}}", "{{user_name}} limit"),
     ],
+    description=USER_DETAIL,
 )
 u_logins = ts(
     "Sign-ins",
@@ -951,6 +969,9 @@ u_blocked = ts(
     bars=True,
     stack=True,
 )
+STREAM_USAGE = "Requires the Stream Usage plugin with metric publishing on and 'Stream Usage statistics' enabled in Dispatcharr2OTel."
+PACKET_SLAPPER = "Requires the Packet Slapper plugin with metric publishing on and 'Packet Slapper statistics' enabled in Dispatcharr2OTel."
+
 i_usage = ts(
     "Stream usage: transfer rate",
     [
@@ -960,25 +981,28 @@ i_usage = ts(
         )
     ],
     unit="Bps",
-    description="From the stream_usage plugin. Needs 'Stream Usage statistics' on and that plugin installed.",
+    description=STREAM_USAGE,
 )
 i_period = bargauge(
     "Stream usage by period",
     f"dispatcharr_usage_period_transfer_bytes{{{SEL}}}",
     "{{dispatcharr_usage_period}} {{network_io_direction}}",
     unit="bytes",
+    description=STREAM_USAGE,
 )
 i_user = bargauge(
     "Stream usage by user (lifetime)",
     f'dispatcharr_usage_user_transfer_bytes_total{{{SEL}, network_io_direction="transmit"}}',
     "{{user_name}}",
     unit="bytes",
+    description=STREAM_USAGE,
 )
 i_chan = bargauge(
     "Stream usage by channel (lifetime)",
     f'topk(15, dispatcharr_usage_channel_transfer_bytes_total{{{SEL}, network_io_direction="receive"}})',
     "{{dispatcharr_channel_name}}",
     unit="bytes",
+    description=STREAM_USAGE,
 )
 i_bw = ts(
     "Speed test bandwidth",
@@ -989,7 +1013,7 @@ i_bw = ts(
         )
     ],
     unit="bps",
-    description="From the packet_slapper plugin. Needs 'Packet Slapper statistics' on and that plugin installed.",
+    description=PACKET_SLAPPER,
 )
 i_lat = ts(
     "Speed test latency",
@@ -1000,12 +1024,14 @@ i_lat = ts(
         )
     ],
     unit="s",
+    description=PACKET_SLAPPER,
 )
 i_last = stat(
     "Last successful speed test",
     f"time() - dispatcharr_speedtest_last_success_time_seconds{{{SEL}}}",
     unit="s",
     steps=[GREEN, {"color": "orange", "value": 86400}],
+    description=PACKET_SLAPPER,
 )
 i_ok = stat(
     "Last speed test attempt",
@@ -1021,6 +1047,7 @@ i_ok = stat(
     ],
     colormode="background",
     steps=[{"color": "red", "value": None}, {"color": "green", "value": 1}],
+    description=PACKET_SLAPPER,
 )
 i_srv = table(
     "Speed test server",
@@ -1032,6 +1059,7 @@ i_srv = table(
         "dispatcharr_speedtest_bufferbloat_grade": "Bufferbloat grade",
         "dispatcharr_speedtest_via_vpn": "Via VPN",
     },
+    description=PACKET_SLAPPER,
 )
 i_loss = stat(
     "Speed test packet loss",
@@ -1040,6 +1068,7 @@ i_loss = stat(
     decimals=1,
     colormode="background",
     steps=[GREEN, {"color": "orange", "value": 0.01}, {"color": "red", "value": 0.05}],
+    description=PACKET_SLAPPER,
 )
 
 # ---------------------------------------------------------------------------
@@ -1127,14 +1156,16 @@ t_failover = traces(
     "Failovers and stream errors", f'{{ {SVC} && name = "dispatcharr.stream.failover" }}'
 )
 t_errors = traces("Error traces", f"{{ {SVC} && status = error }}")
+INPROCESS_TRACES = "Enable both 'Export OTLP traces' and 'Trace Django requests and Celery tasks' in Dispatcharr2OTel."
 t_slow = traces(
     "Slow web requests (> 500 ms)",
     f'{{ {SVC} && name = "dispatcharr.django.request" && duration > 500ms }}',
+    INPROCESS_TRACES,
 )
 t_celery = traces(
     "Celery tasks",
     f'{{ {SVC} && name =~ "dispatcharr.celery.*" }}',
-    "Publish and process spans linked across workers by W3C context in task headers.",
+    f"Publish and process spans linked across workers by W3C context in task headers. {INPROCESS_TRACES}",
 )
 t_ingest = traces(
     "Ingestion, VOD and DVR", f'{{ {SVC} && name =~ "dispatcharr.(m3u|epg|vod|recording).*" }}'

@@ -810,9 +810,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -952,9 +951,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -1050,9 +1048,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -1147,8 +1144,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
+                  "placement": "right",
                   "width": 280
                 },
                 "tooltip": {
@@ -1349,9 +1346,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -1447,9 +1443,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -1566,9 +1561,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -1664,9 +1658,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -1710,7 +1703,7 @@
               "transformations": []
             }
           },
-          "description": "Buffering speed relative to real time; below 100% means the source is falling behind.",
+          "description": "Buffering speed relative to real time; below 100% means the source is falling behind. Requires a stream profile that runs FFmpeg.",
           "id": 18,
           "links": [],
           "title": "Buffering speed",
@@ -1762,9 +1755,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -1808,7 +1800,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires a stream profile that runs FFmpeg.",
           "id": 19,
           "links": [],
           "title": "Frames per second",
@@ -1860,9 +1852,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -1979,9 +1970,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -2036,6 +2026,7 @@
             "spec": {
               "fieldConfig": {
                 "defaults": {
+                  "displayName": "${__field.labels.dispatcharr_channel_number} ${__field.labels.dispatcharr_channel_name}",
                   "unit": "s",
                   "thresholds": {
                     "mode": "absolute",
@@ -2059,8 +2050,10 @@
                 "orientation": "horizontal",
                 "showUnfilled": true,
                 "valueMode": "color",
-                "namePlacement": "left",
-                "sizing": "auto",
+                "namePlacement": "auto",
+                "sizing": "manual",
+                "minVizHeight": 24,
+                "maxVizHeight": 48,
                 "reduceOptions": {
                   "calcs": [
                     "lastNotNull"
@@ -2264,9 +2257,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -2321,6 +2313,7 @@
             "spec": {
               "fieldConfig": {
                 "defaults": {
+                  "displayName": "${__field.labels.dispatcharr_client_device} ch ${__field.labels.dispatcharr_channel_number}",
                   "unit": "s",
                   "thresholds": {
                     "mode": "absolute",
@@ -2344,8 +2337,10 @@
                 "orientation": "horizontal",
                 "showUnfilled": true,
                 "valueMode": "color",
-                "namePlacement": "left",
-                "sizing": "auto",
+                "namePlacement": "auto",
+                "sizing": "manual",
+                "minVizHeight": 24,
+                "maxVizHeight": 48,
                 "reduceOptions": {
                   "calcs": [
                     "lastNotNull"
@@ -2443,9 +2438,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -2541,9 +2535,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -2598,6 +2591,7 @@
             "spec": {
               "fieldConfig": {
                 "defaults": {
+                  "displayName": "${__field.labels.dispatcharr_m3u_account_name} / ${__field.labels.dispatcharr_m3u_profile_name}",
                   "unit": "percentunit",
                   "thresholds": {
                     "mode": "absolute",
@@ -2630,8 +2624,10 @@
                 "orientation": "horizontal",
                 "showUnfilled": true,
                 "valueMode": "color",
-                "namePlacement": "left",
-                "sizing": "auto",
+                "namePlacement": "auto",
+                "sizing": "manual",
+                "minVizHeight": 24,
+                "maxVizHeight": 48,
                 "reduceOptions": {
                   "calcs": [
                     "lastNotNull"
@@ -2688,6 +2684,7 @@
             "spec": {
               "fieldConfig": {
                 "defaults": {
+                  "displayName": "${__field.labels.dispatcharr_m3u_account_name} / ${__field.labels.dispatcharr_m3u_profile_name}",
                   "unit": "d",
                   "thresholds": {
                     "mode": "absolute",
@@ -2719,8 +2716,10 @@
                 "orientation": "horizontal",
                 "showUnfilled": true,
                 "valueMode": "color",
-                "namePlacement": "left",
-                "sizing": "auto",
+                "namePlacement": "auto",
+                "sizing": "manual",
+                "minVizHeight": 24,
+                "maxVizHeight": 48,
                 "reduceOptions": {
                   "calcs": [
                     "lastNotNull"
@@ -2958,9 +2957,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -3056,9 +3054,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -3173,9 +3170,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -3410,9 +3406,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -3527,8 +3522,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
+                  "placement": "right",
                   "width": 280
                 },
                 "tooltip": {
@@ -3735,7 +3730,7 @@
               "transformations": []
             }
           },
-          "description": "Channels with no stream source configured; they cannot play.",
+          "description": "Channels with no stream source configured; they cannot play. Enable 'Per-channel source information' in Dispatcharr2OTel. If the metric is absent, the count shows zero.",
           "id": 38,
           "links": [],
           "title": "Channels without a source",
@@ -3820,7 +3815,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Enable 'Per-channel source information' in Dispatcharr2OTel. If the metric is absent, the count shows zero.",
           "id": 39,
           "links": [],
           "title": "Channels with catch-up",
@@ -4090,7 +4085,7 @@
               ]
             }
           },
-          "description": "Per-channel source counts. Needs 'Per-channel source information' on in the plugin.",
+          "description": "Per-channel source counts. Enable 'Per-channel source information' in Dispatcharr2OTel.",
           "id": 42,
           "links": [],
           "title": "Channel sources",
@@ -4202,7 +4197,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Enable 'Per-channel source information' in Dispatcharr2OTel.",
           "id": 43,
           "links": [],
           "title": "Channels per group",
@@ -4213,6 +4208,7 @@
             "spec": {
               "fieldConfig": {
                 "defaults": {
+                  "displayName": "${__field.labels.dispatcharr_channel_group}",
                   "unit": "none",
                   "thresholds": {
                     "mode": "absolute",
@@ -4236,8 +4232,10 @@
                 "orientation": "horizontal",
                 "showUnfilled": true,
                 "valueMode": "color",
-                "namePlacement": "left",
-                "sizing": "auto",
+                "namePlacement": "auto",
+                "sizing": "manual",
+                "minVizHeight": 24,
+                "maxVizHeight": 48,
                 "reduceOptions": {
                   "calcs": [
                     "lastNotNull"
@@ -4578,7 +4576,7 @@
               ]
             }
           },
-          "description": "Active users with an Xtream password, like the reference exporter. Needs 'Per-user statistics' on.",
+          "description": "Covers active users with an Xtream password. Enable 'Per-user statistics' in Dispatcharr2OTel.",
           "id": 46,
           "links": [],
           "title": "Xtream users",
@@ -4674,7 +4672,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Covers active users with an Xtream password. Enable 'Per-user statistics' in Dispatcharr2OTel.",
           "id": 47,
           "links": [],
           "title": "Active streams per user",
@@ -4726,8 +4724,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
+                  "placement": "right",
                   "width": 280
                 },
                 "tooltip": {
@@ -4839,9 +4837,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -4936,9 +4933,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -5033,9 +5029,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -5079,7 +5074,7 @@
               "transformations": []
             }
           },
-          "description": "From the stream_usage plugin. Needs 'Stream Usage statistics' on and that plugin installed.",
+          "description": "Requires the Stream Usage plugin with metric publishing on and 'Stream Usage statistics' enabled in Dispatcharr2OTel.",
           "id": 51,
           "links": [],
           "title": "Stream usage: transfer rate",
@@ -5131,9 +5126,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -5177,7 +5171,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires the Stream Usage plugin with metric publishing on and 'Stream Usage statistics' enabled in Dispatcharr2OTel.",
           "id": 52,
           "links": [],
           "title": "Stream usage by period",
@@ -5188,6 +5182,7 @@
             "spec": {
               "fieldConfig": {
                 "defaults": {
+                  "displayName": "${__field.labels.dispatcharr_usage_period} ${__field.labels.network_io_direction}",
                   "unit": "bytes",
                   "thresholds": {
                     "mode": "absolute",
@@ -5211,8 +5206,10 @@
                 "orientation": "horizontal",
                 "showUnfilled": true,
                 "valueMode": "color",
-                "namePlacement": "left",
-                "sizing": "auto",
+                "namePlacement": "auto",
+                "sizing": "manual",
+                "minVizHeight": 24,
+                "maxVizHeight": 48,
                 "reduceOptions": {
                   "calcs": [
                     "lastNotNull"
@@ -5258,7 +5255,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires the Stream Usage plugin with metric publishing on and 'Stream Usage statistics' enabled in Dispatcharr2OTel.",
           "id": 53,
           "links": [],
           "title": "Stream usage by user (lifetime)",
@@ -5269,6 +5266,7 @@
             "spec": {
               "fieldConfig": {
                 "defaults": {
+                  "displayName": "${__field.labels.user_name}",
                   "unit": "bytes",
                   "thresholds": {
                     "mode": "absolute",
@@ -5292,8 +5290,10 @@
                 "orientation": "horizontal",
                 "showUnfilled": true,
                 "valueMode": "color",
-                "namePlacement": "left",
-                "sizing": "auto",
+                "namePlacement": "auto",
+                "sizing": "manual",
+                "minVizHeight": 24,
+                "maxVizHeight": 48,
                 "reduceOptions": {
                   "calcs": [
                     "lastNotNull"
@@ -5339,7 +5339,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires the Stream Usage plugin with metric publishing on and 'Stream Usage statistics' enabled in Dispatcharr2OTel.",
           "id": 54,
           "links": [],
           "title": "Stream usage by channel (lifetime)",
@@ -5350,6 +5350,7 @@
             "spec": {
               "fieldConfig": {
                 "defaults": {
+                  "displayName": "${__field.labels.dispatcharr_channel_name}",
                   "unit": "bytes",
                   "thresholds": {
                     "mode": "absolute",
@@ -5373,8 +5374,10 @@
                 "orientation": "horizontal",
                 "showUnfilled": true,
                 "valueMode": "color",
-                "namePlacement": "left",
-                "sizing": "auto",
+                "namePlacement": "auto",
+                "sizing": "manual",
+                "minVizHeight": 24,
+                "maxVizHeight": 48,
                 "reduceOptions": {
                   "calcs": [
                     "lastNotNull"
@@ -5420,7 +5423,7 @@
               "transformations": []
             }
           },
-          "description": "From the packet_slapper plugin. Needs 'Packet Slapper statistics' on and that plugin installed.",
+          "description": "Requires the Packet Slapper plugin with metric publishing on and 'Packet Slapper statistics' enabled in Dispatcharr2OTel.",
           "id": 55,
           "links": [],
           "title": "Speed test bandwidth",
@@ -5472,9 +5475,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -5518,7 +5520,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires the Packet Slapper plugin with metric publishing on and 'Packet Slapper statistics' enabled in Dispatcharr2OTel.",
           "id": 56,
           "links": [],
           "title": "Speed test latency",
@@ -5570,9 +5572,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -5616,7 +5617,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires the Packet Slapper plugin with metric publishing on and 'Packet Slapper statistics' enabled in Dispatcharr2OTel.",
           "id": 57,
           "links": [],
           "title": "Last successful speed test",
@@ -5701,7 +5702,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires the Packet Slapper plugin with metric publishing on and 'Packet Slapper statistics' enabled in Dispatcharr2OTel.",
           "id": 58,
           "links": [],
           "title": "Last speed test attempt",
@@ -5831,7 +5832,7 @@
               ]
             }
           },
-          "description": "",
+          "description": "Requires the Packet Slapper plugin with metric publishing on and 'Packet Slapper statistics' enabled in Dispatcharr2OTel.",
           "id": 59,
           "links": [],
           "title": "Speed test server",
@@ -5906,7 +5907,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires the Packet Slapper plugin with metric publishing on and 'Packet Slapper statistics' enabled in Dispatcharr2OTel.",
           "id": 60,
           "links": [],
           "title": "Speed test packet loss",
@@ -6047,9 +6048,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -6160,9 +6160,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -6257,9 +6256,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -6532,9 +6530,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -6630,9 +6627,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -6728,9 +6724,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -6936,7 +6931,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Enable both 'Export OTLP traces' and 'Trace Django requests and Celery tasks' in Dispatcharr2OTel.",
           "id": 73,
           "links": [],
           "title": "Slow web requests (> 500 ms)",
@@ -6990,7 +6985,7 @@
               "transformations": []
             }
           },
-          "description": "Publish and process spans linked across workers by W3C context in task headers.",
+          "description": "Publish and process spans linked across workers by W3C context in task headers. Enable both 'Export OTLP traces' and 'Trace Django requests and Celery tasks' in Dispatcharr2OTel.",
           "id": 74,
           "links": [],
           "title": "Celery tasks",
@@ -7150,9 +7145,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -7441,9 +7435,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -7539,9 +7532,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -7637,9 +7629,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -7735,9 +7726,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -7833,9 +7823,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",
@@ -7931,8 +7920,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
+                  "placement": "right",
                   "width": 280
                 },
                 "tooltip": {
@@ -8258,9 +8247,8 @@
                     "max"
                   ],
                   "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true,
-                  "width": 280
+                  "placement": "bottom"
                 },
                 "tooltip": {
                   "mode": "multi",

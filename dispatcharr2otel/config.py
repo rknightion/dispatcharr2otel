@@ -13,12 +13,13 @@ from typing import Any, Final, Literal
 from urllib.parse import unquote, urlsplit
 
 from . import _semconv as sem
-from ._metadata import VERSION
+from ._metadata import MANIFEST, VERSION
 
 ClientIdentityMode = Literal["device_and_app", "channel_aggregate", "full_client_id"]
 Signal = Literal["metrics", "logs", "traces"]
 SIGNALS: Final[tuple[Signal, ...]] = ("metrics", "logs", "traces")
 
+_FORM_LABELS: Final[dict[str, str]] = {field["id"]: field["label"] for field in MANIFEST["fields"]}
 _HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 _HEADER_VALUE = re.compile(r"[\t\x20-\x7e\x80-\xff]*")
 _BAD_ESCAPE = re.compile(r"%(?![0-9a-fA-F]{2})")
@@ -120,11 +121,12 @@ def _text(value: object) -> str:
 
 
 def _endpoint_error(endpoint: str, *, setting: str = "otlp_endpoint") -> str | None:
+    label = _FORM_LABELS[setting]
     if not endpoint:
-        return f"Configure {setting} before exporting."
+        return f"Configure {label} before exporting."
     base = setting == "otlp_endpoint"
     kind = "base URL" if base else "URL"
-    invalid = f"{setting} must be an HTTP or HTTPS {kind} without credentials, query or fragment."
+    invalid = f"{label} must be an HTTP or HTTPS {kind} without credentials, query or fragment."
     if any(not 33 <= ord(char) <= 126 or char in "\\?#" for char in endpoint):
         return invalid
     if _BAD_ESCAPE.search(endpoint):
@@ -150,7 +152,7 @@ def _endpoint_error(endpoint: str, *, setting: str = "otlp_endpoint") -> str | N
         for signal in SIGNALS:
             suffix = f"/v1/{signal}"
             if url.path.rstrip("/").endswith(suffix):
-                return f"Remove the {suffix} suffix from otlp_endpoint and enter the base URL only."
+                return f"Remove the {suffix} suffix from {label} and enter the base URL only."
     return None
 
 
@@ -178,7 +180,9 @@ def _headers(raw: object) -> tuple[tuple[str, str], ...]:
 
 def _client_tls_error(certificate: str, key: str) -> str | None:
     if bool(certificate) != bool(key):
-        return "Configure otlp_client_certificate and otlp_client_key together."
+        certificate_label = _FORM_LABELS["otlp_client_certificate"]
+        key_label = _FORM_LABELS["otlp_client_key"]
+        return f"Configure {certificate_label} and {key_label} together."
     return None
 
 
@@ -247,21 +251,23 @@ def parse_settings(context: Mapping[str, Any]) -> RuntimeConfig:
         raw_endpoint = settings.get(endpoint_setting)
         endpoint = endpoints[prefix] = _text(raw_endpoint)
         if isinstance(raw_endpoint, str) and any(ord(char) < 32 for char in raw_endpoint):
-            error = error or f"{endpoint_setting} contains an invalid character."
+            error = error or f"{_FORM_LABELS[endpoint_setting]} contains an invalid character."
         elif endpoint:
             error = error or _endpoint_error(endpoint, setting=endpoint_setting)
         header_setting = f"{prefix}_headers"
         try:
             headers[prefix] = _headers(settings.get(header_setting))
         except ValueError:
-            error = error or f"{header_setting} must contain valid, unique key=value headers."
+            label = _FORM_LABELS[header_setting]
+            error = error or f"{label} must contain valid, unique key=value headers."
             headers[prefix] = ()
     if not any(endpoints.values()):
         error = error or _endpoint_error("")
     elif not endpoints["otlp"] and any(
         flag(f"enable_{signal}") and not endpoints[f"otlp_{signal}"] for signal in SIGNALS
     ):
-        error = error or "Configure otlp_endpoint or a full URL for every enabled OTLP signal."
+        base_label = _FORM_LABELS["otlp_endpoint"]
+        error = error or f"Configure {base_label} or a full URL for every enabled OTLP signal."
 
     certificate = _text(settings.get("otlp_client_certificate"))
     key = _text(settings.get("otlp_client_key"))
@@ -275,7 +281,10 @@ def parse_settings(context: Mapping[str, Any]) -> RuntimeConfig:
         try:
             tls_files[setting] = _tls_file(path, context.get("data_dir"))
         except (TypeError, ValueError, OSError):
-            error = error or f"{setting} must be an absolute path or a file under data_dir."
+            label = _FORM_LABELS[setting]
+            error = (
+                error or f"{label} must be an absolute path or a file in the plugin data folder."
+            )
             tls_files[setting] = ""
 
     environment = _text(settings.get("deployment_environment"))

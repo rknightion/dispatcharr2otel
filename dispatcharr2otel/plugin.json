@@ -108,6 +108,7 @@
           "label": "None"
         }
       ],
+      "help_text": "Use Gzip to reduce upload size, or None if your collector does not accept compressed requests.",
       "section": "sec_otlp"
     },
     {
@@ -116,6 +117,7 @@
       "type": "file",
       "accept": ".pem,.crt",
       "default": "",
+      "help_text": "Upload a PEM CA bundle if the collector uses a private CA. Leave blank to use the default trust store.",
       "section": "sec_otlp"
     },
     {
@@ -154,6 +156,7 @@
       "label": "Service name",
       "type": "string",
       "default": "dispatcharr",
+      "help_text": "Name this service in exported telemetry. If you change it, select the same service name in Grafana.",
       "section": "sec_resource"
     },
     {
@@ -161,6 +164,7 @@
       "label": "Service namespace",
       "type": "string",
       "default": "",
+      "help_text": "Optionally group this service with related services. Prometheus-compatible receivers use namespace/service name as the job label.",
       "section": "sec_resource"
     },
     {
@@ -168,6 +172,7 @@
       "label": "Service instance ID override",
       "type": "string",
       "default": "",
+      "help_text": "Leave blank to use the generated, persistent instance ID. Any override should be unique to this installation.",
       "section": "sec_resource"
     },
     {
@@ -193,6 +198,7 @@
           "label": "Test"
         }
       ],
+      "help_text": "Tag exported telemetry so you can filter it by deployment environment.",
       "section": "sec_resource"
     },
     {
@@ -200,6 +206,7 @@
       "label": "Host name override",
       "type": "string",
       "default": "",
+      "help_text": "Set the host.name attribute explicitly, or leave blank to omit it from exports.",
       "section": "sec_resource"
     },
     {
@@ -213,6 +220,7 @@
       "label": "Export OTLP metrics",
       "type": "boolean",
       "default": true,
+      "help_text": "Send metrics from Dispatcharr and the collectors selected below to your OTLP endpoint.",
       "section": "sec_signals"
     },
     {
@@ -220,6 +228,7 @@
       "label": "Metrics export interval (seconds)",
       "type": "number",
       "default": 15,
+      "help_text": "Time between metrics collections. Values outside 5 to 300 seconds are limited to that range.",
       "section": "sec_signals"
     },
     {
@@ -227,6 +236,7 @@
       "label": "Export OTLP logs",
       "type": "boolean",
       "default": true,
+      "help_text": "Send Dispatcharr application logs and structured system events to your OTLP endpoint.",
       "section": "sec_signals"
     },
     {
@@ -234,6 +244,7 @@
       "label": "Log poll interval (seconds)",
       "type": "number",
       "default": 5,
+      "help_text": "Time between polls for logs and system events. Values outside 2 to 60 seconds are limited to that range.",
       "section": "sec_signals"
     },
     {
@@ -241,6 +252,7 @@
       "label": "Start new log cursors at the end",
       "type": "boolean",
       "default": true,
+      "help_text": "Read only new log entries and events when no saved cursor exists. Turn off to read existing entries as well.",
       "section": "sec_signals"
     },
     {
@@ -248,6 +260,7 @@
       "label": "Export OTLP traces",
       "type": "boolean",
       "default": true,
+      "help_text": "Send traces for playback and other Dispatcharr events. This also allows Django and Celery traces if enabled below.",
       "section": "sec_signals"
     },
     {
@@ -255,6 +268,7 @@
       "label": "Trace Django requests and Celery tasks",
       "type": "boolean",
       "default": false,
+      "help_text": "Capture Django request and Celery task timings as spans, without request or task bodies. Requires Export OTLP traces.",
       "section": "sec_signals"
     },
     {
@@ -267,6 +281,7 @@
       "label": "M3U statistics",
       "type": "boolean",
       "default": true,
+      "help_text": "Include provider account status and stream counts, and profile connection usage and expiry where available.",
       "section": "sec_collectors"
     },
     {
@@ -274,6 +289,7 @@
       "label": "EPG statistics",
       "type": "boolean",
       "default": true,
+      "help_text": "Include programme guide source status and priority in metrics.",
       "section": "sec_collectors"
     },
     {
@@ -281,6 +297,7 @@
       "label": "Plugin statistics",
       "type": "boolean",
       "default": true,
+      "help_text": "Include installed plugin versions, enabled status and repository fetch times in metrics.",
       "section": "sec_collectors"
     },
     {
@@ -288,6 +305,7 @@
       "label": "Client statistics",
       "type": "boolean",
       "default": true,
+      "help_text": "Include active client counts, connection duration and transfers. Use Client identity mode below to control detail.",
       "section": "sec_collectors"
     },
     {
@@ -295,6 +313,7 @@
       "label": "Per-channel source information",
       "type": "boolean",
       "default": false,
+      "help_text": "Include source counts and catch-up windows by channel. Large line-ups can add many metric series.",
       "section": "sec_collectors"
     },
     {
@@ -302,6 +321,7 @@
       "label": "Per-user statistics",
       "type": "boolean",
       "default": false,
+      "help_text": "Include usernames, stream limits and activity for active users with an Xtream password.",
       "section": "sec_collectors"
     },
     {
@@ -309,6 +329,7 @@
       "label": "Include scrubbed source URLs",
       "type": "boolean",
       "default": false,
+      "help_text": "Allow scrubbed HTTP(S) URLs in logs and event traces, and M3U server hostnames in metrics. Leave off to limit exposure.",
       "section": "sec_collectors"
     },
     {
@@ -316,6 +337,7 @@
       "label": "Packet Slapper statistics",
       "type": "boolean",
       "default": false,
+      "help_text": "Include speed test results. Requires the Packet Slapper plugin with metric publishing enabled.",
       "section": "sec_collectors"
     },
     {
@@ -323,6 +345,7 @@
       "label": "Stream Usage statistics",
       "type": "boolean",
       "default": false,
+      "help_text": "Include transfer totals, including by user and channel. Requires the Stream Usage plugin with metric publishing enabled.",
       "section": "sec_collectors"
     },
     {
@@ -349,6 +372,7 @@
           "label": "Full client ID"
         }
       ],
+      "help_text": "Device and app groups sessions. Channel aggregate drops client details and reduces series counts. Full client ID adds a session identifier to numeric metrics.",
       "section": "sec_identity"
     },
     {
@@ -356,6 +380,7 @@
       "label": "Include client IP address",
       "type": "boolean",
       "default": true,
+      "help_text": "Allow client IPs in metric attributes and as fallback device names. This does not control client addresses in event logs.",
       "section": "sec_identity"
     },
     {
@@ -363,6 +388,7 @@
       "label": "Resolve client hostnames",
       "type": "boolean",
       "default": false,
+      "help_text": "Use reverse DNS for devices not in the Client device map. Resolved hostnames can appear in exported metrics.",
       "section": "sec_identity"
     },
     {
@@ -382,6 +408,7 @@
           "type": "string"
         }
       ],
+      "help_text": "Map an IPv4 or IPv6 address to a device name for metrics. Incomplete or invalid address rows are ignored.",
       "section": "sec_identity"
     }
   ],
