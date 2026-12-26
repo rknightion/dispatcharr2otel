@@ -52,7 +52,7 @@ An empty panel usually means the source data does not exist, not that the plugin
 - Per-user panels need `include_user_stats` and users with an Xtream password.
 - Frames per second and buffering speed need a stream profile that runs FFmpeg, because Dispatcharr reports them only from FFmpeg's output.
 - Profile expiry covers Xtream profiles only. **Unknown** means the provider did not report a usable expiry date. Expired subscriptions show zero days.
-- Stream Usage and Packet Slapper panels need those plugins installed with their publishing settings on, and `include_integration_stream_usage` or `include_integration_packet_slapper` on here.
+- Stream Usage and Packet Slapper panels need those plugins installed with their publishing settings on, and `include_integration_stream_usage` or `include_integration_packet_slapper` on here. Their rows under **Users and integrations** start collapsed by default.
 - Event-derived trace panels need `enable_traces`. The web request and Celery tables need both `enable_traces` and `enable_inprocess_traces`.
 
 ![Users and integrations tab](images/dashboard-integrations.png)

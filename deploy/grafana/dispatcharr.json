@@ -876,7 +876,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'M3U statistics' in Dispatcharr2OTel.",
           "id": 10,
           "links": [],
           "title": "Provider connections vs limit",
@@ -996,7 +996,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Empty while nothing is playing.",
           "id": 11,
           "links": [],
           "title": "Stream bitrate",
@@ -1092,7 +1092,7 @@
               "transformations": []
             }
           },
-          "description": "Dispatcharr SystemEvents exported as OTLP logs.",
+          "description": "Dispatcharr SystemEvents exported as OTLP logs. Requires 'Export OTLP logs' in Dispatcharr2OTel.",
           "id": 12,
           "links": [],
           "title": "SystemEvents",
@@ -1219,7 +1219,7 @@
               ]
             }
           },
-          "description": "One row per connected client. Device names come from the plugin's client identity policy.",
+          "description": "One row per connected client. Device names come from the plugin's client identity policy. Requires 'Client statistics' in Dispatcharr2OTel. Empty while no clients are connected.",
           "id": 13,
           "links": [],
           "title": "Who is watching",
@@ -1294,7 +1294,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Empty while nothing is playing.",
           "id": 14,
           "links": [],
           "title": "Active streams by type",
@@ -1391,7 +1391,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Empty while nothing is playing.",
           "id": 15,
           "links": [],
           "title": "Clients per stream",
@@ -1509,7 +1509,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Empty while nothing is playing.",
           "id": 16,
           "links": [],
           "title": "Stream bitrate (current and average)",
@@ -2015,7 +2015,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Empty while nothing is playing.",
           "id": 21,
           "links": [],
           "title": "Stream uptime",
@@ -2130,7 +2130,7 @@
               ]
             }
           },
-          "description": "",
+          "description": "Empty while nothing is playing.",
           "id": 22,
           "links": [],
           "title": "Stream codecs and resolution",
@@ -2205,7 +2205,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'Client statistics' in Dispatcharr2OTel. Empty while no clients are connected.",
           "id": 23,
           "links": [],
           "title": "Client transfer rate",
@@ -2302,7 +2302,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'Client statistics' in Dispatcharr2OTel. Empty while no clients are connected.",
           "id": 24,
           "links": [],
           "title": "Client connection duration",
@@ -2386,7 +2386,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'Client statistics' in Dispatcharr2OTel. Empty while no clients are connected.",
           "id": 25,
           "links": [],
           "title": "Bytes sent per client",
@@ -2483,7 +2483,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'Client statistics' in Dispatcharr2OTel. Empty while no clients are connected.",
           "id": 26,
           "links": [],
           "title": "Clients by app and device",
@@ -2580,7 +2580,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'M3U statistics' in Dispatcharr2OTel.",
           "id": 27,
           "links": [],
           "title": "Profile utilisation",
@@ -2804,7 +2804,7 @@
               ]
             }
           },
-          "description": "",
+          "description": "Requires 'M3U statistics' in Dispatcharr2OTel.",
           "id": 29,
           "links": [],
           "title": "M3U accounts",
@@ -2916,7 +2916,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'M3U statistics' in Dispatcharr2OTel.",
           "id": 30,
           "links": [],
           "title": "M3U accounts by status",
@@ -3013,7 +3013,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'M3U statistics' in Dispatcharr2OTel.",
           "id": 31,
           "links": [],
           "title": "Streams per account",
@@ -3129,7 +3129,7 @@
               "transformations": []
             }
           },
-          "description": "Streams processed per refresh, from m3u_refresh SystemEvents.",
+          "description": "Streams processed per refresh, from m3u_refresh SystemEvents. Requires 'Export OTLP logs' in Dispatcharr2OTel.",
           "id": 32,
           "links": [],
           "title": "M3U refresh results",
@@ -3253,7 +3253,7 @@
               ]
             }
           },
-          "description": "",
+          "description": "Requires 'EPG statistics' in Dispatcharr2OTel.",
           "id": 33,
           "links": [],
           "title": "EPG sources",
@@ -3365,7 +3365,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'EPG statistics' in Dispatcharr2OTel.",
           "id": 34,
           "links": [],
           "title": "EPG sources by status",
@@ -3481,7 +3481,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'Export OTLP logs' in Dispatcharr2OTel. Empty until an EPG refresh completes.",
           "id": 35,
           "links": [],
           "title": "Guide refresh: programmes and unmapped channels",
@@ -4319,7 +4319,7 @@
               ]
             }
           },
-          "description": "",
+          "description": "Requires 'Plugin statistics' in Dispatcharr2OTel.",
           "id": 44,
           "links": [],
           "title": "Installed plugins",
@@ -4452,7 +4452,7 @@
               ]
             }
           },
-          "description": "Time since each plugin repository was last fetched.",
+          "description": "Time since each plugin repository was last fetched. Requires 'Plugin statistics' in Dispatcharr2OTel.",
           "id": 45,
           "links": [],
           "title": "Plugin repositories",
@@ -4780,7 +4780,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'Export OTLP logs' in Dispatcharr2OTel. Empty until sign-in events occur.",
           "id": 48,
           "links": [],
           "title": "Sign-ins",
@@ -4892,7 +4892,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'Export OTLP logs' in Dispatcharr2OTel. Empty until playlist or guide downloads occur.",
           "id": 49,
           "links": [],
           "title": "Playlist and guide downloads by client",
@@ -4988,7 +4988,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'Export OTLP logs' in Dispatcharr2OTel. Empty unless playlist or guide requests are blocked.",
           "id": 50,
           "links": [],
           "title": "Blocked playlist and guide requests",
@@ -6007,7 +6007,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'Export OTLP logs' in Dispatcharr2OTel.",
           "id": 61,
           "links": [],
           "title": "Log volume by source and level",
@@ -6103,7 +6103,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'Export OTLP logs' in Dispatcharr2OTel. Empty when no warnings or errors are logged.",
           "id": 62,
           "links": [],
           "title": "Warnings and errors",
@@ -6215,7 +6215,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'Export OTLP logs' in Dispatcharr2OTel. Empty until playback events occur.",
           "id": 63,
           "links": [],
           "title": "Playback events",
@@ -6311,7 +6311,7 @@
               "transformations": []
             }
           },
-          "description": "Each line is the event name; expand a row for its attributes and trace link.",
+          "description": "Each line is the event name; expand a row for its attributes and trace link. Requires 'Export OTLP logs' in Dispatcharr2OTel.",
           "id": 64,
           "links": [],
           "title": "SystemEvents",
@@ -6370,7 +6370,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'Export OTLP logs' in Dispatcharr2OTel. Empty when no warnings or errors are logged.",
           "id": 65,
           "links": [],
           "title": "Dispatcharr warnings and errors",
@@ -6429,7 +6429,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'Export OTLP logs' in Dispatcharr2OTel.",
           "id": 66,
           "links": [],
           "title": "All Dispatcharr logs",
@@ -6489,7 +6489,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'Export OTLP traces' in Dispatcharr2OTel. Uses Tempo TraceQL metrics.",
           "id": 67,
           "links": [],
           "title": "Spans per second by name",
@@ -6586,7 +6586,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'Export OTLP traces' in Dispatcharr2OTel. Uses Tempo TraceQL metrics.",
           "id": 68,
           "links": [],
           "title": "p95 span duration by name",
@@ -6683,7 +6683,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'Export OTLP traces' in Dispatcharr2OTel. Uses Tempo TraceQL metrics. Empty when no error spans exist.",
           "id": 69,
           "links": [],
           "title": "Error spans per second",
@@ -6780,7 +6780,7 @@
               "transformations": []
             }
           },
-          "description": "Playback sessions with client, failover, switch and reconnect children.",
+          "description": "Playback sessions with client, failover, switch and reconnect children. Requires 'Export OTLP traces' in Dispatcharr2OTel.",
           "id": 70,
           "links": [],
           "title": "Channel sessions",
@@ -6834,7 +6834,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'Export OTLP traces' in Dispatcharr2OTel. Empty until a stream failover or error occurs.",
           "id": 71,
           "links": [],
           "title": "Failovers and stream errors",
@@ -6888,7 +6888,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'Export OTLP traces' in Dispatcharr2OTel. Empty when no error traces exist.",
           "id": 72,
           "links": [],
           "title": "Error traces",
@@ -7050,7 +7050,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'Export OTLP traces' in Dispatcharr2OTel. Empty until M3U, EPG, VOD or recording activity occurs.",
           "id": 75,
           "links": [],
           "title": "Ingestion, VOD and DVR",
@@ -7782,7 +7782,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Empty when all collectors succeed.",
           "id": 83,
           "links": [],
           "title": "Collector errors",
@@ -8087,7 +8087,7 @@
               ]
             }
           },
-          "description": "One row per connected client. Device names come from the plugin's client identity policy.",
+          "description": "One row per connected client. Device names come from the plugin's client identity policy. Requires 'Client statistics' in Dispatcharr2OTel. Empty while no clients are connected.",
           "id": 86,
           "links": [],
           "title": "Who is watching",
@@ -8183,7 +8183,7 @@
               "transformations": []
             }
           },
-          "description": "",
+          "description": "Requires 'M3U statistics' in Dispatcharr2OTel.",
           "id": 87,
           "links": [],
           "title": "Provider connections vs limit",
@@ -9266,7 +9266,7 @@
                       "kind": "RowsLayoutRow",
                       "spec": {
                         "title": "Stream usage plugin",
-                        "collapse": false,
+                        "collapse": true,
                         "hideHeader": false,
                         "layout": {
                           "kind": "GridLayout",
@@ -9333,7 +9333,7 @@
                       "kind": "RowsLayoutRow",
                       "spec": {
                         "title": "Packet Slapper speed tests",
-                        "collapse": false,
+                        "collapse": true,
                         "hideHeader": false,
                         "layout": {
                           "kind": "GridLayout",

@@ -364,12 +364,12 @@ def grid(rows):
     return {"kind": "GridLayout", "spec": {"items": items}}
 
 
-def row(title, rows):
+def row(title, rows, *, collapse=False):
     return {
         "kind": "RowsLayoutRow",
         "spec": {
             "title": title,
-            "collapse": False,
+            "collapse": collapse,
             "hideHeader": not title,
             "layout": grid(rows),
         },
@@ -461,6 +461,15 @@ o_streams_ts = ts(
     ],
     description="Proxy streams by type and the total number of connected clients.",
 )
+M3U_DETAIL = "Requires 'M3U statistics' in Dispatcharr2OTel."
+EPG_DETAIL = "Requires 'EPG statistics' in Dispatcharr2OTel."
+PLUGIN_DETAIL = "Requires 'Plugin statistics' in Dispatcharr2OTel."
+CLIENT_DETAIL = (
+    "Requires 'Client statistics' in Dispatcharr2OTel. Empty while no clients are connected."
+)
+LOGS_DETAIL = "Requires 'Export OTLP logs' in Dispatcharr2OTel."
+IDLE_STREAM = "Empty while nothing is playing."
+
 o_slots_ts = ts(
     "Provider connections vs limit",
     [
@@ -473,6 +482,7 @@ o_slots_ts = ts(
             "{{dispatcharr_m3u_account_name}} / {{dispatcharr_m3u_profile_name}} limit",
         ),
     ],
+    description=M3U_DETAIL,
     overrides=[
         {
             "matcher": {"id": "byRegexp", "options": ".* limit"},
@@ -492,6 +502,7 @@ o_bitrate = ts(
         )
     ],
     unit="bps",
+    description=IDLE_STREAM,
 )
 o_events = ts(
     "SystemEvents",
@@ -503,7 +514,7 @@ o_events = ts(
     ],
     bars=True,
     stack=True,
-    description="Dispatcharr SystemEvents exported as OTLP logs.",
+    description=f"Dispatcharr SystemEvents exported as OTLP logs. {LOGS_DETAIL}",
 )
 o_clients_tbl = table(
     "Who is watching",
@@ -515,7 +526,7 @@ o_clients_tbl = table(
         "user_name": "User",
         "user_agent_name": "Client app",
     },
-    description="One row per connected client. Device names come from the plugin's client identity policy.",
+    description=f"One row per connected client. Device names come from the plugin's client identity policy. {CLIENT_DETAIL}",
 )
 
 # ---------------------------------------------------------------------------
@@ -532,6 +543,7 @@ s_active = ts(
     ],
     stack=True,
     fill=30,
+    description=IDLE_STREAM,
 )
 s_clients = ts(
     "Clients per stream",
@@ -543,6 +555,7 @@ s_clients = ts(
     ],
     stack=True,
     fill=30,
+    description=IDLE_STREAM,
 )
 s_bitrate = ts(
     "Stream bitrate (current and average)",
@@ -557,6 +570,7 @@ s_bitrate = ts(
         ),
     ],
     unit="bps",
+    description=IDLE_STREAM,
 )
 s_ingress = ts(
     "Stream throughput (from transferred bytes)",
@@ -605,6 +619,7 @@ s_uptime = bargauge(
     f"dispatcharr_stream_uptime_seconds{{{SEL}}}",
     "{{dispatcharr_channel_number}} {{dispatcharr_channel_name}}",
     unit="s",
+    description=IDLE_STREAM,
 )
 s_meta = table(
     "Stream codecs and resolution",
@@ -618,6 +633,7 @@ s_meta = table(
         "dispatcharr_stream_codec_audio": "Audio",
         "dispatcharr_stream_resolution": "Resolution",
     },
+    description=IDLE_STREAM,
 )
 c_rate = ts(
     "Client transfer rate",
@@ -628,12 +644,14 @@ c_rate = ts(
         )
     ],
     unit="bps",
+    description=CLIENT_DETAIL,
 )
 c_dur = bargauge(
     "Client connection duration",
     f"dispatcharr_client_connection_duration_seconds{{{SEL}}}",
     "{{dispatcharr_client_device}} ch {{dispatcharr_channel_number}}",
     unit="s",
+    description=CLIENT_DETAIL,
 )
 c_bytes = ts(
     "Bytes sent per client",
@@ -644,6 +662,7 @@ c_bytes = ts(
         )
     ],
     unit="bytes",
+    description=CLIENT_DETAIL,
 )
 c_apps = ts(
     "Clients by app and device",
@@ -655,6 +674,7 @@ c_apps = ts(
     ],
     stack=True,
     fill=30,
+    description=CLIENT_DETAIL,
 )
 
 # ---------------------------------------------------------------------------
@@ -668,6 +688,7 @@ p_util = bargauge(
     unit="percentunit",
     maxval=1,
     steps=[GREEN, {"color": "yellow", "value": 0.75}, {"color": "red", "value": 1}],
+    description=M3U_DETAIL,
 )
 p_expiry = bargauge(
     "Profile expiry",
@@ -715,6 +736,7 @@ p_status = table(
             ],
         }
     ],
+    description=M3U_DETAIL,
 )
 p_count = ts(
     "M3U accounts by status",
@@ -726,10 +748,12 @@ p_count = ts(
     ],
     stack=True,
     fill=40,
+    description=M3U_DETAIL,
 )
 p_streams = ts(
     "Streams per account",
     [q(f"dispatcharr_m3u_account_streams{{{SEL}}}", "{{dispatcharr_m3u_account_name}}")],
+    description=M3U_DETAIL,
 )
 p_refresh = ts(
     "M3U refresh results",
@@ -744,7 +768,7 @@ p_refresh = ts(
         ),
     ],
     bars=True,
-    description="Streams processed per refresh, from m3u_refresh SystemEvents.",
+    description=f"Streams processed per refresh, from m3u_refresh SystemEvents. {LOGS_DETAIL}",
 )
 e_status = table(
     "EPG sources",
@@ -776,6 +800,7 @@ e_status = table(
             ],
         }
     ],
+    description=EPG_DETAIL,
 )
 e_count = ts(
     "EPG sources by status",
@@ -787,6 +812,7 @@ e_count = ts(
     ],
     stack=True,
     fill=40,
+    description=EPG_DETAIL,
 )
 e_refresh = ts(
     "Guide refresh: programmes and unmapped channels",
@@ -801,6 +827,7 @@ e_refresh = ts(
         ),
     ],
     bars=True,
+    description=f"{LOGS_DETAIL} Empty until an EPG refresh completes.",
 )
 
 # ---------------------------------------------------------------------------
@@ -892,6 +919,7 @@ pl_tbl = table(
             ],
         }
     ],
+    description=PLUGIN_DETAIL,
 )
 pl_repo = table(
     "Plugin repositories",
@@ -910,7 +938,7 @@ pl_repo = table(
             ],
         }
     ],
-    description="Time since each plugin repository was last fetched.",
+    description=f"Time since each plugin repository was last fetched. {PLUGIN_DETAIL}",
 )
 
 # ---------------------------------------------------------------------------
@@ -945,6 +973,7 @@ u_logins = ts(
     ],
     bars=True,
     stack=True,
+    description=f"{LOGS_DETAIL} Empty until sign-in events occur.",
     overrides=[
         {
             "matcher": {"id": "byName", "options": "dispatcharr.auth.login_failed"},
@@ -962,6 +991,7 @@ u_dl = ts(
     ],
     bars=True,
     stack=True,
+    description=f"{LOGS_DETAIL} Empty until playlist or guide downloads occur.",
 )
 u_blocked = ts(
     "Blocked playlist and guide requests",
@@ -973,6 +1003,7 @@ u_blocked = ts(
     ],
     bars=True,
     stack=True,
+    description=f"{LOGS_DETAIL} Empty unless playlist or guide requests are blocked.",
 )
 STREAM_USAGE = "Requires the Stream Usage plugin with metric publishing on and 'Stream Usage statistics' enabled in Dispatcharr2OTel."
 PACKET_SLAPPER = "Requires the Packet Slapper plugin with metric publishing on and 'Packet Slapper statistics' enabled in Dispatcharr2OTel."
@@ -1090,6 +1121,7 @@ l_volume = ts(
     ],
     bars=True,
     stack=True,
+    description=LOGS_DETAIL,
 )
 l_errors = ts(
     "Warnings and errors",
@@ -1101,6 +1133,7 @@ l_errors = ts(
     ],
     bars=True,
     stack=True,
+    description=f"{LOGS_DETAIL} Empty when no warnings or errors are logged.",
     overrides=[
         {
             "matcher": {"id": "byRegexp", "options": ".*error.*"},
@@ -1118,21 +1151,25 @@ l_playback = ts(
     ],
     bars=True,
     stack=True,
+    description=f"{LOGS_DETAIL} Empty until playback events occur.",
 )
 l_events = logs(
     "SystemEvents",
     f'{LOGS} | event_name=~".+"',
-    description="Each line is the event name; expand a row for its attributes and trace link.",
+    description=f"Each line is the event name; expand a row for its attributes and trace link. {LOGS_DETAIL}",
 )
 l_err = logs(
     "Dispatcharr warnings and errors",
     f'{LOGS} | detected_level=~"warn|warning|error|critical|fatal"',
+    description=f"{LOGS_DETAIL} Empty when no warnings or errors are logged.",
 )
-l_all = logs("All Dispatcharr logs", f'{LOGS} | event_name=""')
+l_all = logs("All Dispatcharr logs", f'{LOGS} | event_name=""', description=LOGS_DETAIL)
 
 # ---------------------------------------------------------------------------
 # Traces
 # ---------------------------------------------------------------------------
+
+TRACES_DETAIL = "Requires 'Export OTLP traces' in Dispatcharr2OTel."
 
 t_rate = ts(
     "Spans per second by name",
@@ -1140,27 +1177,36 @@ t_rate = ts(
     unit="reqps",
     stack=True,
     fill=30,
+    description=f"{TRACES_DETAIL} Uses Tempo TraceQL metrics.",
 )
 t_p95 = ts(
     "p95 span duration by name",
     [tmq(f"{{ {SVC} }} | quantile_over_time(duration, .95) by (name)", "{{name}}")],
     unit="s",
+    description=f"{TRACES_DETAIL} Uses Tempo TraceQL metrics.",
 )
 t_err = ts(
     "Error spans per second",
     [tmq(f"{{ {SVC} && status = error }} | rate() by (name)", "{{name}}")],
     unit="reqps",
     bars=True,
+    description=f"{TRACES_DETAIL} Uses Tempo TraceQL metrics. Empty when no error spans exist.",
 )
 t_sessions = traces(
     "Channel sessions",
     f'{{ {SVC} && name = "dispatcharr.channel.session" }}',
-    "Playback sessions with client, failover, switch and reconnect children.",
+    f"Playback sessions with client, failover, switch and reconnect children. {TRACES_DETAIL}",
 )
 t_failover = traces(
-    "Failovers and stream errors", f'{{ {SVC} && name = "dispatcharr.stream.failover" }}'
+    "Failovers and stream errors",
+    f'{{ {SVC} && name = "dispatcharr.stream.failover" }}',
+    f"{TRACES_DETAIL} Empty until a stream failover or error occurs.",
 )
-t_errors = traces("Error traces", f"{{ {SVC} && status = error }}")
+t_errors = traces(
+    "Error traces",
+    f"{{ {SVC} && status = error }}",
+    f"{TRACES_DETAIL} Empty when no error traces exist.",
+)
 INPROCESS_TRACES = "Enable both 'Export OTLP traces' and 'Trace Django requests and Celery tasks' in Dispatcharr2OTel."
 t_slow = traces(
     "Slow web requests (> 500 ms)",
@@ -1173,7 +1219,9 @@ t_celery = traces(
     f"Publish and process spans linked across workers by W3C context in task headers. {INPROCESS_TRACES}",
 )
 t_ingest = traces(
-    "Ingestion, VOD and DVR", f'{{ {SVC} && name =~ "dispatcharr.(m3u|epg|vod|recording).*" }}'
+    "Ingestion, VOD and DVR",
+    f'{{ {SVC} && name =~ "dispatcharr.(m3u|epg|vod|recording).*" }}',
+    f"{TRACES_DETAIL} Empty until M3U, EPG, VOD or recording activity occurs.",
 )
 
 # ---------------------------------------------------------------------------
@@ -1266,6 +1314,7 @@ x_errors = ts(
         )
     ],
     bars=True,
+    description="Empty when all collectors succeed.",
 )
 x_celery = ts(
     "Celery queue depth",
@@ -1385,6 +1434,7 @@ TABS = [
             row(
                 "Stream usage plugin",
                 [(8, [(i_usage, 12), (i_period, 12)]), (8, [(i_user, 12), (i_chan, 12)])],
+                collapse=True,
             ),
             row(
                 "Packet Slapper speed tests",
@@ -1392,6 +1442,7 @@ TABS = [
                     (8, [(i_bw, 9), (i_lat, 9), (i_last, 6)]),
                     (5, [(i_ok, 6), (i_loss, 6), (i_srv, 12)]),
                 ],
+                collapse=True,
             ),
         ],
     ),
