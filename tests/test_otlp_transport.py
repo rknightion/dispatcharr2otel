@@ -1003,6 +1003,34 @@ def test_partial_rejections_are_not_acked_or_retried_but_warnings_are_acked(
     assert acks == [1] and len(wire_server.received) == 2
 
 
+def test_partial_rejection_acks_chunk_counts_once_and_continues_batch(
+    wire_server: WireServer, caplog: pytest.LogCaptureFixture
+) -> None:
+    wire_server.reply(200, _PARTIAL_REJECTION)
+    wire_server.reply(200, _WARNING_ONLY)
+    exporter = wire_server.exporter()
+    stop = StopProbe()
+    acks: list[int] = []
+    caplog.set_level(logging.INFO, logger="dispatcharr2otel.otlp")
+    assert exporter.export_logs([_LOG] * 501, stop, on_chunk_ack=acks.append)
+    assert acks == [500, 501]
+    assert len(wire_server.received) == 2 and stop.waits == []
+    stats = exporter.stats_snapshot()
+    assert stats.rejected_items == 1
+    assert stats.exported == (
+        otlp.ExportItemStats("logs", 500, ""),
+        otlp.ExportItemStats("logs", 1, "rejected"),
+    )
+    assert [record.getMessage() for record in caplog.records] == [
+        "OTLP logs export failed: the receiver rejected 1 items",
+        "OTLP logs exports are succeeding again",
+    ]
+    _, delivery = exporter.delivery_snapshot()
+    assert delivery["logs"].failure_code == "rejected"
+    assert delivery["logs"].last_failure is not None
+    assert delivery["logs"].last_success is not None
+
+
 def test_truncated_body_is_not_an_empty_ack(wire_server: WireServer) -> None:
     wire_server.reply(200, b"", **{"Content-Length": "10"})
     wire_server.reply(200, b"", **{"Content-Length": "10"})

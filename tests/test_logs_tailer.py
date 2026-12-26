@@ -229,6 +229,37 @@ def test_partial_line_is_not_consumed_before_it_can_be_scrubbed(tmp_path):
     ]
 
 
+def test_split_multiline_entry_survives_polls_and_flushes_within_bound(tmp_path):
+    path = tmp_path / "dispatcharr.log"
+    tailer = LogFileTailer(path)
+    path.write_bytes(_line("request headers follow"))
+    first = _tail(tailer)
+    with path.open("ab") as stream:
+        stream.write(b"  safe continuation\n  Authorization: Custom\n    CANARY_SPLIT_SECRET\n")
+    second = _tail(tailer, first.checkpoint)
+    third = _tail(tailer, second.checkpoint)
+    emitted = [row.body for row in first.records + second.records + third.records]
+    assert emitted == ["request headers follow\n  safe continuation\n  Authorization: REDACTED"]
+    assert "CANARY_SPLIT_SECRET" not in "\n".join(emitted)
+    assert third.checkpoint.offset == path.stat().st_size
+
+    # A trailing entry that keeps receiving continuations still flushes within a bounded poll count.
+    cursor = third.checkpoint
+    with path.open("ab") as stream:
+        stream.write(_line("trickle"))
+    trickled = []
+    for step in range(4):
+        batch = _tail(tailer, cursor)
+        trickled.extend(row.body for row in batch.records)
+        cursor = batch.checkpoint
+        if trickled:
+            break
+        with path.open("ab") as stream:
+            stream.write(f"  part-{step}\n".encode())
+    assert len(trickled) == 1
+    assert trickled[0].startswith("trickle\n  part-0")
+
+
 class _Query:
     """Small Django queryset substitute; each operation returns a fresh snapshot."""
 

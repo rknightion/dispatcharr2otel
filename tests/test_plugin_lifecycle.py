@@ -51,6 +51,7 @@ class _Receiver:
     endpoint: str = ""
     received: list[tuple[str, bytes]] = field(default_factory=list)
     statuses: deque[int] = field(default_factory=deque)
+    bodies: deque[bytes] = field(default_factory=deque)
     delay: tuple[float, float] | None = None
 
     @property
@@ -70,7 +71,9 @@ def receiver() -> Iterator[_Receiver]:
             wire.received.append((self.path, self.rfile.read(int(self.headers["Content-Length"]))))
             status = wire.statuses.popleft() if wire.statuses else 204
             headers, body = wire.delay or (0.0, 0.0)
-            response = b"\x0a\x00" if wire.delay else b""
+            response = (
+                wire.bodies.popleft() if wire.bodies else (b"\x0a\x00" if wire.delay else b"")
+            )
             if headers:
                 sleep(headers)
             with suppress(BrokenPipeError, ConnectionResetError):
@@ -790,4 +793,47 @@ def test_signal_url_normalises_slashes() -> None:
     )
     assert signal_url("http://collector.example:4318", "v1/metrics") == (
         "http://collector.example:4318/v1/metrics"
+    )
+
+
+def test_partial_rejection_acks_and_does_not_wedge_delivery(
+    host: _Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    partial_rejection = bytes.fromhex("0a020801")
+    first_line = b"2026-01-01 00:00:00,000 INFO example file-record-one\n"
+    second_line = b"2026-01-01 00:00:01,000 INFO example file-record-two\n"
+    host.file.write_bytes(first_line + second_line)
+    inode = host.file.stat().st_ino
+    host.query.data.append(_row(1))
+    host.receiver.statuses.extend([200, 200, 200])
+    host.receiver.bodies.extend([partial_rejection, partial_rejection, partial_rejection])
+    instance = Plugin()
+    instance.on_leader_acquired(host.context())
+    (target,) = host.targets
+    snapshots: list[tuple[list[str], tuple[int | None, int, int | None]]] = []
+
+    def capture() -> None:
+        snapshots.append((list(host.receiver.signals), host.cursors()))
+
+    try:
+        _drive(target, monkeypatch, capture, capture)
+    finally:
+        instance.on_leader_lost(host.context())
+        instance.stop(host.context())
+
+    first_signals, first_cursors = snapshots[0]
+    second_signals, second_cursors = snapshots[1]
+    assert first_signals == ["logs", "traces", "logs"]
+    assert first_cursors[0] == inode and first_cursors[1] >= len(first_line)
+    assert first_cursors[2] == 1
+    assert second_cursors == (inode, len(first_line) + len(second_line), 1)
+    assert second_signals.count("traces") == 1
+    assert sum(b"file-record-one" in body for _, body in host.receiver.received) == 1
+    assert (
+        sum(
+            b"dispatcharr.m3u.refresh" in body
+            for path, body in host.receiver.received
+            if path.endswith("/logs")
+        )
+        == 1
     )

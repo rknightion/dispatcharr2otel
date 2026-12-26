@@ -582,6 +582,32 @@ def test_proxy_vod_timeshift_and_registry_mode_dimensions(runtime):
     )
 
 
+def test_ondemand_clients_omit_unmeasured_current_transfer_rate(runtime):
+    result = _collect()
+    live = {"dispatcharr.stream.type": "live", "dispatcharr.channel.number": 12.5}
+    vod = {"dispatcharr.stream.type": "vod"}
+    timeshift = {"dispatcharr.stream.type": "timeshift", "dispatcharr.channel.number": 12.5}
+    assert sorted(
+        _values(result, "client.transfer.rate", **live, **{"dispatcharr.rate.kind": "avg"})
+    ) == [16384.0, 32768.0]
+    assert sorted(
+        _values(result, "client.transfer.rate", **live, **{"dispatcharr.rate.kind": "current"})
+    ) == [24576.0, 40960.0]
+    assert _values(result, "client.transfer.rate", **vod, **{"dispatcharr.rate.kind": "avg"}) == [
+        300.0
+    ]
+    assert (
+        _values(result, "client.transfer.rate", **vod, **{"dispatcharr.rate.kind": "current"}) == []
+    )
+    assert _values(
+        result, "client.transfer.rate", **timeshift, **{"dispatcharr.rate.kind": "avg"}
+    ) == [10_000.0, 10_000.0]
+    assert (
+        _values(result, "client.transfer.rate", **timeshift, **{"dispatcharr.rate.kind": "current"})
+        == []
+    )
+
+
 def test_optional_snapshots_and_exporter_start_times(runtime, caplog):
     _, redis, _ = runtime
     config = RuntimeConfig(
