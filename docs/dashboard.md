@@ -48,6 +48,7 @@ held 4096 spans, not the number of spans dropped.
 An empty panel usually means the source data does not exist, not that the plugin failed:
 
 - Stream and client panels are empty while nothing is playing.
+- Channel sources and channels per group need `include_channel_info`. The channels without a source and channels with catch-up counts show zero when their metrics are absent, including when this setting is off.
 - Per-user panels need `include_user_stats` and users with an Xtream password.
 - Frames per second and buffering speed need a stream profile that runs FFmpeg, because Dispatcharr reports them only from FFmpeg's output.
 - Profile expiry covers Xtream profiles only. **Unknown** means the provider did not report a usable expiry date. Expired subscriptions show zero days.
