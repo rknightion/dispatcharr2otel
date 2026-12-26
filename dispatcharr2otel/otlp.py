@@ -10,7 +10,7 @@ import time
 from bisect import bisect_left
 from collections.abc import Buffer, Callable, Iterable, Iterator, Sequence
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC
 from email.message import Message
 from email.utils import parsedate_to_datetime
@@ -63,6 +63,7 @@ DURATION_BOUNDS: Final = (
 AttrValue = str | int | float | bool
 Attributes = tuple[tuple[str, AttrValue], ...]
 Signal = Literal["metrics", "logs", "traces"]
+SIGNALS: Final[tuple[Signal, ...]] = ("metrics", "logs", "traces")
 DropReason = Literal["http_4xx", "http_5xx", "network", "timeout", "redis_overflow", "oversized"]
 
 
@@ -443,6 +444,15 @@ class ExporterStats:
 
 
 @dataclass(frozen=True)
+class ExportSignalStatus:
+    """Times of completed delivery attempts, in Unix seconds. Never records inputs."""
+
+    last_success: int | None = None
+    last_failure: int | None = None
+    failure_code: str | None = None
+
+
+@dataclass(frozen=True)
 class _Attempt:
     ok: bool = False
     reason: DropReason | None = None
@@ -715,6 +725,23 @@ def _failure_cause(result: _Attempt) -> tuple[str, str] | None:
     return None
 
 
+def delivery_failure_message(code: str) -> str | None:
+    """Render a persisted cause code without returning arbitrary Redis text."""
+    if code.startswith("network_"):
+        return _NETWORK_CAUSES.get(code.removeprefix("network_"))
+    if code.startswith("http_"):
+        status = code.removeprefix("http_")
+        if len(status) == 3 and status.isascii() and status.isdecimal() and status[0] != "0":
+            cause = _failure_cause(_Attempt(status=int(status)))
+            return cause[1] if cause else None
+    if code == "rejected":
+        return "the receiver rejected items"
+    if code in {"network", "timeout"}:
+        cause = _failure_cause(_Attempt(reason="network" if code == "network" else "timeout"))
+        return cause[1] if cause else None
+    return None
+
+
 def _http_failure(status: int, headers: Message) -> _Attempt:
     reason: DropReason = "http_5xx" if status >= 500 else "http_4xx" if status >= 400 else "network"
     return _Attempt(
@@ -742,6 +769,7 @@ class OtlpHttpExporter:
         self._oversized = 0
         self._failure_logged: dict[tuple[Signal, str], float] = {}
         self._unrecovered: set[Signal] = set()
+        self._delivery = {signal: ExportSignalStatus() for signal in SIGNALS}
 
     def update_config(self, config: RuntimeConfig, resource_attrs: Attributes) -> None:
         """Replace settings and resource; only a settings change clears auth pause."""
@@ -772,6 +800,10 @@ class OtlpHttpExporter:
             self._rejected,
             self._oversized,
         )
+
+    def delivery_snapshot(self) -> tuple[bool, dict[Signal, ExportSignalStatus]]:
+        """Return the current auth pause and last completed attempts for the leader to publish."""
+        return self._auth_paused, self._delivery.copy()
 
     def export_metrics(self, series: Sequence[MetricSeries], stop_event: StopEvent) -> bool:
         """Return True only if all datapoints were acknowledged."""
@@ -945,6 +977,16 @@ class OtlpHttpExporter:
         if result.ok or error_type:
             elapsed = time.monotonic() - started
             observe_duration(self._operations, (signal, error_type), elapsed)
+        if result.ok:
+            self._delivery[signal] = replace(
+                self._delivery[signal], last_success=time.time_ns() // 1_000_000_000
+            )
+        elif cause := _failure_cause(result):
+            self._delivery[signal] = replace(
+                self._delivery[signal],
+                last_failure=time.time_ns() // 1_000_000_000,
+                failure_code=cause[0],
+            )
         self._log_outcome(signal, result)
         return result
 
