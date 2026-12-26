@@ -9,8 +9,8 @@ import logging
 import socket
 import ssl
 from collections import deque
-from collections.abc import Iterator
-from contextlib import suppress
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from struct import unpack
@@ -227,8 +227,8 @@ class WireServer:
         return OtlpHttpExporter(self.config(), _RESOURCE)
 
 
-@pytest.fixture
-def wire_server() -> Iterator[WireServer]:
+@contextmanager
+def _wire_server() -> Generator[WireServer]:
     wire = WireServer()
 
     class Handler(BaseHTTPRequestHandler):
@@ -280,6 +280,12 @@ def wire_server() -> Iterator[WireServer]:
             thread.join(timeout=2)
 
 
+@pytest.fixture
+def wire_server() -> Iterator[WireServer]:
+    with _wire_server() as wire:
+        yield wire
+
+
 def _signal_items(payload: bytes) -> list[bytes]:
     (resource,) = _length_fields(payload, 1)
     (scope,) = _length_fields(resource, 2)
@@ -294,6 +300,80 @@ def _metric_counts(payload: bytes) -> list[tuple[str, int]]:
         (points,) = _length_fields(metric, 5) + _length_fields(metric, 7)
         counts.append((name.decode(), len(_length_fields(points, 1))))
     return counts
+
+
+def test_signal_endpoints_route_only_their_own_payload_and_scope_headers() -> None:
+    with _wire_server() as metrics, _wire_server() as logs, _wire_server() as traces:
+        config = metrics.config(
+            otlp_metrics_endpoint=metrics.endpoint + "/incoming/metrics/",
+            otlp_logs_endpoint=logs.endpoint.replace("localhost", socket.gethostbyname("localhost"))
+            + "/v1/logs",
+            otlp_traces_endpoint=traces.endpoint + "/span%20data",
+            otlp_headers="Authorization=Bearer base-canary,X-Base=base-canary",
+            otlp_traces_headers="Authorization=Bearer traces-canary",
+        )
+        exporter = OtlpHttpExporter(config, _RESOURCE)
+        assert probe_connection(config)["status"] == "ok"
+        assert exporter.export_metrics([_GAUGE], Event())
+        assert exporter.export_logs([_LOG], Event())
+        assert exporter.export_traces([_SPAN], Event())
+
+    (probe, metric) = metrics.received
+    (log,) = logs.received
+    (trace,) = traces.received
+    assert probe[0] == metric[0] == "/otlp/incoming/metrics/"
+    assert probe[1]["authorization"] == metric[1]["authorization"] == "Bearer base-canary"
+    assert probe[2] == b""
+    assert _metric_counts(metric[2]) == [("synthetic.gauge", 2)]
+    assert log[0] == "/otlp/v1/logs"
+    assert "authorization" not in log[1] and "x-base" not in log[1]
+    (log_item,) = _signal_items(log[2])
+    assert _length_fields(log_item, 12) == [b"synthetic.event"]
+    assert trace[0] == "/otlp/span%20data"
+    assert trace[1]["authorization"] == "Bearer traces-canary" and "x-base" not in trace[1]
+    (span_item,) = _signal_items(trace[2])
+    assert _length_fields(span_item, 5) == [b"synthetic.span"]
+
+
+def test_base_endpoint_fallback_and_override_without_base(wire_server: WireServer) -> None:
+    config = wire_server.config(otlp_metrics_endpoint=" ", otlp_headers="X-Base=base-canary")
+    exporter = OtlpHttpExporter(config, _RESOURCE)
+    assert exporter.export_metrics([_GAUGE], Event())
+    assert exporter.export_logs([_LOG], Event())
+    assert exporter.export_traces([_SPAN], Event())
+    assert [path for path, _, _ in wire_server.received] == [
+        "/otlp/v1/metrics",
+        "/otlp/v1/logs",
+        "/otlp/v1/traces",
+    ]
+    assert all(headers.get("x-base") == "base-canary" for _, headers, _ in wire_server.received)
+
+    standalone = wire_server.config(
+        otlp_endpoint="",
+        otlp_metrics_endpoint=wire_server.endpoint + "/metrics",
+        otlp_headers="X-Base=base-canary",
+        enable_logs=False,
+        enable_traces=False,
+    )
+    assert probe_connection(standalone)["status"] == "ok"
+    path, headers, _ = wire_server.received[-1]
+    assert path == "/otlp/metrics" and "x-base" not in headers
+
+
+def test_signal_endpoint_change_discards_backpressure_from_old_receiver(
+    wire_server: WireServer,
+) -> None:
+    exporter = wire_server.exporter()
+    wire_server.reply(429, **{"Retry-After": "60"})
+    assert not exporter.export_metrics([_GAUGE], Event())
+    exporter.update_config(
+        wire_server.config(otlp_metrics_endpoint=wire_server.endpoint + "/replacement"), _RESOURCE
+    )
+    assert exporter.export_metrics([_GAUGE], Event())
+    assert [path for path, _, _ in wire_server.received] == [
+        "/otlp/v1/metrics",
+        "/otlp/replacement",
+    ]
 
 
 def test_metric_chunks_split_datapoints_not_series_and_fill_next_series(

@@ -23,15 +23,21 @@ from struct import pack
 from typing import Final, Literal, Protocol
 from urllib import request
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 
 from . import _semconv as sem
 from ._dispatcharr import require_outbound_network
 from ._metadata import VERSION
-from .config import RuntimeConfig, _endpoint_error
+from .config import SIGNALS, RuntimeConfig, Signal, _endpoint_error
 
 DEFAULT_METRICS_PATH = "/v1/metrics"
 DEFAULT_LOGS_PATH = "/v1/logs"
 DEFAULT_TRACES_PATH = "/v1/traces"
+_SIGNAL_PATHS: Final[dict[Signal, str]] = {
+    "metrics": DEFAULT_METRICS_PATH,
+    "logs": DEFAULT_LOGS_PATH,
+    "traces": DEFAULT_TRACES_PATH,
+}
 DEFAULT_PROFILES_PATH = "/v1development/profiles"
 
 MAX_PROTOBUF_BYTES: Final = 1_000_000
@@ -62,8 +68,6 @@ DURATION_BOUNDS: Final = (
 
 AttrValue = str | int | float | bool
 Attributes = tuple[tuple[str, AttrValue], ...]
-Signal = Literal["metrics", "logs", "traces"]
-SIGNALS: Final[tuple[Signal, ...]] = ("metrics", "logs", "traces")
 DropReason = Literal["http_4xx", "http_5xx", "network", "timeout", "redis_overflow", "oversized"]
 
 
@@ -140,6 +144,11 @@ def observe_duration[Key](
 def signal_url(base_endpoint: str, signal_path: str) -> str:
     """Join an OTLP/HTTP base endpoint and signal path without duplicate slashes."""
     return f"{base_endpoint.rstrip('/')}/{signal_path.lstrip('/')}"
+
+
+def _origin(endpoint: str) -> tuple[str, str | None, int]:
+    url = urlsplit(endpoint)
+    return url.scheme, url.hostname, url.port or (443 if url.scheme == "https" else 80)
 
 
 # Field numbers and wire types follow opentelemetry-proto v1.10.0.
@@ -780,6 +789,10 @@ class OtlpHttpExporter:
             self._opener = None
         if config.otlp_endpoint != self._config.otlp_endpoint:
             self._deferred.clear()
+        else:
+            for signal in SIGNALS:
+                if config.endpoint_override(signal) != self._config.endpoint_override(signal):
+                    self._deferred.pop(signal, None)
         self._config = config
         self._resource_attrs = resource_attrs
 
@@ -809,7 +822,6 @@ class OtlpHttpExporter:
         """Return True only if all datapoints were acknowledged."""
         return self._export(
             "metrics",
-            DEFAULT_METRICS_PATH,
             _metric_items(series),
             sum(len(s.datapoints) for s in series),
             500,
@@ -826,7 +838,6 @@ class OtlpHttpExporter:
         """On each full ACK call on_chunk_ack with the cumulative exclusive record index."""
         return self._export(
             "logs",
-            DEFAULT_LOGS_PATH,
             ((None, _message(2, _log(r))) for r in records),
             len(records),
             500,
@@ -846,7 +857,6 @@ class OtlpHttpExporter:
         """Export spans with a shared deadline and cumulative ACKs, as for logs."""
         return self._export(
             "traces",
-            DEFAULT_TRACES_PATH,
             ((None, _message(2, _span(s))) for s in spans),
             len(spans),
             256,
@@ -856,13 +866,19 @@ class OtlpHttpExporter:
             max_retries=max_retries,
         )
 
-    def _validation_error(self) -> str | None:
-        return self._config.validation_error or _endpoint_error(self._config.otlp_endpoint)
+    def _validation_error(self, signal: Signal) -> str | None:
+        config = self._config
+        if config.validation_error:
+            return config.validation_error
+        if override := config.endpoint_override(signal):
+            return _endpoint_error(override, setting=f"otlp_{signal}_endpoint") or (
+                _endpoint_error(config.otlp_endpoint) if config.otlp_endpoint else None
+            )
+        return _endpoint_error(config.otlp_endpoint)
 
     def _export(
         self,
         signal: Signal,
-        path: str,
         items: Iterable[tuple[_MetricGroup | None, bytes]],
         count: int,
         limit: int,
@@ -874,7 +890,7 @@ class OtlpHttpExporter:
     ) -> bool:
         if not count:
             return True
-        if self._validation_error() or stop_event.is_set():
+        if self._validation_error(signal) or stop_event.is_set():
             return False
         if self._auth_paused:
             self._drop(signal, "http_4xx", count)
@@ -908,7 +924,7 @@ class OtlpHttpExporter:
                 return False
             if stop_event.is_set():
                 return False
-            attempt = self._send(signal, path, payload, stop_event, deadline, max_retries)
+            attempt = self._send(signal, payload, stop_event, deadline, max_retries)
             if not attempt.ok:
                 if attempt.reason is not None:
                     self._drop(signal, attempt.reason, count - acknowledged)
@@ -964,14 +980,13 @@ class OtlpHttpExporter:
     def _send(
         self,
         signal: Signal,
-        path: str,
         payload: bytes,
         stop_event: StopEvent,
         deadline: float | None,
         max_retries: int,
     ) -> _Attempt:
         started = time.monotonic()
-        result = self._send_attempts(signal, path, payload, stop_event, deadline, max_retries)
+        result = self._send_attempts(signal, payload, stop_event, deadline, max_retries)
         # One observation per export, retries included. A cancelled send has no outcome.
         error_type = result.reason or ("rejected" if result.rejected else "")
         if result.ok or error_type:
@@ -993,7 +1008,6 @@ class OtlpHttpExporter:
     def _send_attempts(
         self,
         signal: Signal,
-        path: str,
         payload: bytes,
         stop_event: StopEvent,
         deadline: float | None,
@@ -1007,7 +1021,7 @@ class OtlpHttpExporter:
             started = time.monotonic()
             if deadline is not None and not started < deadline:
                 return _Attempt(reason="timeout")
-            result = self._post(path, data, deadline=deadline, stop_event=stop_event)
+            result = self._post(signal, data, deadline=deadline, stop_event=stop_event)
             finished = time.monotonic()
             if result.ok and deadline is not None and finished >= deadline:
                 result = _Attempt(reason="timeout")
@@ -1033,7 +1047,7 @@ class OtlpHttpExporter:
 
     def _post(
         self,
-        path: str,
+        signal: Signal,
         data: bytes,
         *,
         deadline: float | None = None,
@@ -1051,12 +1065,19 @@ class OtlpHttpExporter:
         except (OSError, ValueError):
             return _Attempt(reason="network", detail="ca_bundle")
         try:
-            headers = dict(self._config.otlp_headers)
+            config = self._config
+            base = config.otlp_endpoint
+            override = config.endpoint_override(signal)
+            url = override or signal_url(base, _SIGNAL_PATHS[signal])
+            signal_headers = getattr(config, f"otlp_{signal}_headers")
+            if not signal_headers and (not override or (base and _origin(base) == _origin(url))):
+                signal_headers = config.otlp_headers
+            headers = dict(signal_headers)
             headers["Content-Type"] = "application/x-protobuf"
-            if self._config.otlp_compression == "gzip":
+            if config.otlp_compression == "gzip":
                 headers["Content-Encoding"] = "gzip"
             req = _ExportRequest(
-                signal_url(self._config.otlp_endpoint, path),
+                url,
                 data=data,
                 headers=headers,
                 method="POST",
@@ -1115,9 +1136,9 @@ class OtlpHttpExporter:
 def test_connection(config: RuntimeConfig) -> dict[str, str]:
     """POST an empty metrics request, returning a fixed, secret-free diagnostic."""
     exporter = OtlpHttpExporter(config)
-    if error := exporter._validation_error():
+    if error := exporter._validation_error("metrics"):
         return {"status": "error", "message": error}
-    result = exporter._post(DEFAULT_METRICS_PATH, exporter._compress(b""), probe=True)
+    result = exporter._post("metrics", exporter._compress(b""), probe=True)
     if result.ok:
         return {
             "status": "ok",

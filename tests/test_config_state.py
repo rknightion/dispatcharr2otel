@@ -34,7 +34,7 @@ def test_manifest_settings_and_runtime_defaults_agree() -> None:
                 ("ip", "string"),
                 ("device_name", "string"),
             ]
-        elif name == "otlp_headers":
+        elif name.startswith("otlp_") and name.endswith("_headers"):
             assert item["input_type"] == "password" and item["default"] == "" and not default
         else:
             assert item["default"] == default
@@ -172,6 +172,31 @@ def test_unsafe_headers_are_rejected_without_leaking(headers: str) -> None:
     assert config.validation_error and "otlp_headers" in config.validation_error
     assert not config.otlp_headers
     assert "header-canary" not in str(probe_connection(config))
+
+
+@pytest.mark.parametrize(
+    ("settings", "invalid_setting", "canary"),
+    [
+        (
+            {"otlp_logs_endpoint": "http://endpoint-canary@collector.example"},
+            "otlp_logs_endpoint",
+            "endpoint-canary",
+        ),
+        (
+            {"otlp_metrics_headers": "X-Test=header-canary%0d%0a"},
+            "otlp_metrics_headers",
+            "header-canary",
+        ),
+    ],
+)
+def test_invalid_signal_settings_are_not_echoed(
+    settings: dict[str, str], invalid_setting: str, canary: str
+) -> None:
+    result = Plugin().run(
+        "test_connection", {}, {"settings": {"otlp_endpoint": _ENDPOINT, **settings}}
+    )
+    assert result["status"] == "error" and invalid_setting in result["message"]
+    assert canary not in result["message"]
 
 
 def test_missing_data_dir_rejects_relative_ca_and_getter_error_is_safe() -> None:

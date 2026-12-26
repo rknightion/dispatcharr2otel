@@ -9,13 +9,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from ipaddress import ip_address
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import Any, Final, Literal
 from urllib.parse import unquote, urlsplit
 
 from . import _semconv as sem
 from ._metadata import VERSION
 
 ClientIdentityMode = Literal["device_and_app", "channel_aggregate", "full_client_id"]
+Signal = Literal["metrics", "logs", "traces"]
+SIGNALS: Final[tuple[Signal, ...]] = ("metrics", "logs", "traces")
 
 _HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 _HEADER_VALUE = re.compile(r"[\t\x20-\x7e\x80-\xff]*")
@@ -44,7 +46,13 @@ class RuntimeConfig:
     """Current settings; comparisons include secrets, but repr does not."""
 
     otlp_endpoint: str = ""
+    otlp_metrics_endpoint: str = ""
+    otlp_logs_endpoint: str = ""
+    otlp_traces_endpoint: str = ""
     otlp_headers: tuple[tuple[str, str], ...] = ()
+    otlp_metrics_headers: tuple[tuple[str, str], ...] = ()
+    otlp_logs_headers: tuple[tuple[str, str], ...] = ()
+    otlp_traces_headers: tuple[tuple[str, str], ...] = ()
     otlp_compression: Literal["gzip", "none"] = "gzip"
     otlp_ca_bundle: str = ""
     export_timeout_seconds: float = 2.0
@@ -80,6 +88,10 @@ class RuntimeConfig:
             self, "client_device_map", MappingProxyType(dict(self.client_device_map))
         )
 
+    def endpoint_override(self, signal: Signal) -> str:
+        """Return the full configured URL for a signal, or an empty string."""
+        return getattr(self, f"otlp_{signal}_endpoint")
+
     def resource_attributes(
         self, *, dispatcharr_version: str, instance_id: str
     ) -> tuple[tuple[str, str], ...]:
@@ -105,12 +117,12 @@ def _text(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def _endpoint_error(endpoint: str) -> str | None:
+def _endpoint_error(endpoint: str, *, setting: str = "otlp_endpoint") -> str | None:
     if not endpoint:
-        return "Configure otlp_endpoint before exporting."
-    invalid = (
-        "otlp_endpoint must be an HTTP or HTTPS base URL without credentials, query or fragment."
-    )
+        return f"Configure {setting} before exporting."
+    base = setting == "otlp_endpoint"
+    kind = "base URL" if base else "URL"
+    invalid = f"{setting} must be an HTTP or HTTPS {kind} without credentials, query or fragment."
     if any(not 33 <= ord(char) <= 126 or char in "\\?#" for char in endpoint):
         return invalid
     if _BAD_ESCAPE.search(endpoint):
@@ -132,9 +144,11 @@ def _endpoint_error(endpoint: str) -> str | None:
             return invalid
     except ValueError:
         return invalid
-    for suffix in ("/v1/metrics", "/v1/logs", "/v1/traces"):
-        if url.path.rstrip("/").endswith(suffix):
-            return f"Remove the {suffix} suffix from otlp_endpoint and enter the base URL only."
+    if base:
+        for signal in SIGNALS:
+            suffix = f"/v1/{signal}"
+            if url.path.rstrip("/").endswith(suffix):
+                return f"Remove the {suffix} suffix from otlp_endpoint and enter the base URL only."
     return None
 
 
@@ -203,16 +217,29 @@ def parse_settings(context: Mapping[str, Any]) -> RuntimeConfig:
         value = settings.get(name)
         return value if isinstance(value, bool) else default
 
-    endpoint = _text(settings.get("otlp_endpoint"))
-    raw_endpoint = settings.get("otlp_endpoint")
-    error = _endpoint_error(endpoint)
-    if isinstance(raw_endpoint, str) and any(ord(char) < 32 for char in raw_endpoint):
-        error = "otlp_endpoint contains an invalid character."
-    try:
-        headers = _headers(settings.get("otlp_headers"))
-    except ValueError:
-        error = error or "otlp_headers must contain valid, unique key=value headers."
-        headers = ()
+    endpoints: dict[str, str] = {}
+    headers: dict[str, tuple[tuple[str, str], ...]] = {}
+    error = None
+    for prefix in ("otlp", *(f"otlp_{signal}" for signal in SIGNALS)):
+        endpoint_setting = f"{prefix}_endpoint"
+        raw_endpoint = settings.get(endpoint_setting)
+        endpoint = endpoints[prefix] = _text(raw_endpoint)
+        if isinstance(raw_endpoint, str) and any(ord(char) < 32 for char in raw_endpoint):
+            error = error or f"{endpoint_setting} contains an invalid character."
+        elif endpoint:
+            error = error or _endpoint_error(endpoint, setting=endpoint_setting)
+        header_setting = f"{prefix}_headers"
+        try:
+            headers[prefix] = _headers(settings.get(header_setting))
+        except ValueError:
+            error = error or f"{header_setting} must contain valid, unique key=value headers."
+            headers[prefix] = ()
+    if not any(endpoints.values()):
+        error = error or _endpoint_error("")
+    elif not endpoints["otlp"] and any(
+        flag(f"enable_{signal}") and not endpoints[f"otlp_{signal}"] for signal in SIGNALS
+    ):
+        error = error or "Configure otlp_endpoint or a full URL for every enabled OTLP signal."
 
     ca_bundle = _text(settings.get("otlp_ca_bundle"))
     if ca_bundle:
@@ -234,8 +261,14 @@ def parse_settings(context: Mapping[str, Any]) -> RuntimeConfig:
     environment = _text(settings.get("deployment_environment"))
     mode = settings.get("client_identity_mode")
     return RuntimeConfig(
-        otlp_endpoint=endpoint,
-        otlp_headers=headers,
+        otlp_endpoint=endpoints["otlp"],
+        otlp_metrics_endpoint=endpoints["otlp_metrics"],
+        otlp_logs_endpoint=endpoints["otlp_logs"],
+        otlp_traces_endpoint=endpoints["otlp_traces"],
+        otlp_headers=headers["otlp"],
+        otlp_metrics_headers=headers["otlp_metrics"],
+        otlp_logs_headers=headers["otlp_logs"],
+        otlp_traces_headers=headers["otlp_traces"],
         otlp_compression="none" if settings.get("otlp_compression") == "none" else "gzip",
         otlp_ca_bundle=ca_bundle,
         export_timeout_seconds=_number(settings.get("export_timeout_seconds"), 2.0, 1.0, 2.5),
