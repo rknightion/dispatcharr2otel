@@ -149,7 +149,7 @@ def test_intervals_are_clamped_using_snapshot(
 )
 def test_invalid_endpoints_are_not_raised_or_echoed(endpoint: str) -> None:
     config = parse_settings({"settings": {"otlp_endpoint": endpoint}})
-    assert config.validation_error and "otlp_endpoint" in config.validation_error
+    assert config.validation_error and "OTLP/HTTP base endpoint" in config.validation_error
     assert probe_connection(config) == {"status": "error", "message": config.validation_error}
     assert "endpoint-canary" not in config.validation_error
 
@@ -169,33 +169,35 @@ def test_invalid_endpoints_are_not_raised_or_echoed(endpoint: str) -> None:
 )
 def test_unsafe_headers_are_rejected_without_leaking(headers: str) -> None:
     config = parse_settings({"settings": {"otlp_endpoint": _ENDPOINT, "otlp_headers": headers}})
-    assert config.validation_error and "otlp_headers" in config.validation_error
+    assert config.validation_error and "OTLP headers" in config.validation_error
     assert not config.otlp_headers
     assert "header-canary" not in str(probe_connection(config))
 
 
 @pytest.mark.parametrize(
-    ("settings", "invalid_setting", "canary"),
+    ("settings", "label", "canary"),
     [
         (
             {"otlp_logs_endpoint": "http://endpoint-canary@collector.example"},
-            "otlp_logs_endpoint",
+            "OTLP/HTTP logs endpoint",
             "endpoint-canary",
         ),
         (
             {"otlp_metrics_headers": "X-Test=header-canary%0d%0a"},
-            "otlp_metrics_headers",
+            "OTLP metrics headers",
             "header-canary",
         ),
     ],
 )
 def test_invalid_signal_settings_are_not_echoed(
-    settings: dict[str, str], invalid_setting: str, canary: str
+    settings: dict[str, str], label: str, canary: str
 ) -> None:
     result = Plugin().run(
         "test_connection", {}, {"settings": {"otlp_endpoint": _ENDPOINT, **settings}}
     )
-    assert result["status"] == "error" and invalid_setting in result["message"]
+    assert result["status"] == "error"
+    assert label in result["message"]
+    assert all(setting not in result["message"] for setting in settings)
     assert canary not in result["message"]
 
 
@@ -204,7 +206,8 @@ def test_missing_data_dir_rejects_relative_ca_and_getter_error_is_safe() -> None
         {"settings": {"otlp_endpoint": _ENDPOINT, "otlp_ca_bundle": "ca-canary.pem"}}
     )
     assert not ca.otlp_ca_bundle
-    assert ca.validation_error and "otlp_ca_bundle" in ca.validation_error
+    assert ca.validation_error and "Custom TLS CA bundle" in ca.validation_error
+    assert "plugin data folder" in ca.validation_error
     assert "ca-canary.pem" not in str(probe_connection(ca))
 
     def broken_getter() -> RuntimeConfig:
@@ -226,8 +229,8 @@ def test_client_tls_requires_both_files(setting: str, tmp_path: Path) -> None:
     }
     config = parse_settings(context)
     assert config.validation_error
-    assert "otlp_client_certificate" in config.validation_error
-    assert "otlp_client_key" in config.validation_error
+    assert "TLS client certificate" in config.validation_error
+    assert "TLS client key" in config.validation_error
     result = Plugin().run("test_connection", {}, context)
     assert result == {"status": "error", "message": config.validation_error}
     assert "client-file-canary" not in result["message"]
