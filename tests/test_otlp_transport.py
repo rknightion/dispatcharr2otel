@@ -675,9 +675,9 @@ def test_export_failure_logging_keys_on_cause_and_skips_retries_and_shutdown(
     assert exporter.export_metrics([_GAUGE], StopProbe())
     assert not caplog.records
     wire_server.reply(200, _PARTIAL_REJECTION)
-    assert not exporter.export_logs([_LOG], StopProbe())
+    assert exporter.export_logs([_LOG], StopProbe())
     wire_server.reply(200, bytes.fromhex("0a190802121573796e7468657469632d626f64792d63616e617279"))
-    assert not exporter.export_logs([_LOG], StopProbe())
+    assert exporter.export_logs([_LOG], StopProbe())
     assert [record.getMessage() for record in caplog.records] == [
         "OTLP logs export failed: the receiver rejected 1 items"
     ]
@@ -987,7 +987,7 @@ def test_https_trace_deadline_refreshes_timeout_before_verified_handshake(
     assert acks == [1]
 
 
-def test_partial_rejections_are_not_acked_or_retried_but_warnings_are_acked(
+def test_partial_rejections_and_warnings_are_acked_without_retry(
     wire_server: WireServer,
 ) -> None:
     wire_server.reply(200, _PARTIAL_REJECTION)
@@ -995,12 +995,17 @@ def test_partial_rejections_are_not_acked_or_retried_but_warnings_are_acked(
     exporter = wire_server.exporter()
     stop = StopProbe()
     acks: list[int] = []
-    assert not exporter.export_logs([_LOG], stop, on_chunk_ack=acks.append)
-    assert acks == [] and len(wire_server.received) == 1 and stop.waits == []
+    assert exporter.export_logs([_LOG], stop, on_chunk_ack=acks.append)
+    assert acks == [1] and len(wire_server.received) == 1 and stop.waits == []
     assert exporter.stats_snapshot().rejected_items == 1
     assert exporter.stats_snapshot().exported == (otlp.ExportItemStats("logs", 1, "rejected"),)
     assert exporter.export_logs([_LOG], stop, on_chunk_ack=acks.append)
-    assert acks == [1] and len(wire_server.received) == 2
+    assert acks == [1, 1] and len(wire_server.received) == 2
+    assert exporter.stats_snapshot().rejected_items == 1
+    assert exporter.stats_snapshot().exported == (
+        otlp.ExportItemStats("logs", 1, ""),
+        otlp.ExportItemStats("logs", 1, "rejected"),
+    )
 
 
 def test_partial_rejection_acks_chunk_counts_once_and_continues_batch(

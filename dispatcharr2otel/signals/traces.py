@@ -61,6 +61,7 @@ _FAILOVER_ATTRS = _CHANNEL_ATTRS | {
     sc.ATTR_DISPATCHARR_STREAM_PREVIOUS_ID,
     sc.ATTR_DISPATCHARR_EVENT_REASON,
     sc.ATTR_DISPATCHARR_EVENT_DURATION,
+    sc.ATTR_DISPATCHARR_STREAM_RECONNECT_ATTEMPT,
     sc.ATTR_ERROR_TYPE,
 }
 
@@ -76,7 +77,7 @@ def _span_id(trace_id: bytes, event_id: int, role: str) -> bytes:
 
 def _start_time(event: SystemEventData) -> int:
     elapsed = dict(event.attributes).get(sc.ATTR_DISPATCHARR_EVENT_DURATION, 0)
-    if isinstance(elapsed, (float, int)) and elapsed > 0:
+    if isinstance(elapsed, (float, int)) and not isinstance(elapsed, bool) and elapsed > 0:
         return max(0, event.time_unix_nano - int(elapsed * 1_000_000_000))
     return event.time_unix_nano
 
@@ -99,6 +100,7 @@ class _Channel:
     trace_id: bytes
     span_id: bytes
     start_ns: int
+    saw_start: bool = False
     attributes: dict[str, AttrValue] = field(default_factory=dict)
     events: list[SpanEventData] = field(default_factory=list)
     clients: set[str] = field(default_factory=set)
@@ -179,7 +181,10 @@ class TraceCorrelator:
                 spans.extend(self._close_channel(evicted, event.time_unix_nano))
             trace_id = self._trace_id(key, event.id)
             channel = _Channel(
-                trace_id, _span_id(trace_id, event.id, "channel"), _start_time(event)
+                trace_id,
+                _span_id(trace_id, event.id, "channel"),
+                _start_time(event),
+                saw_start=event.type == "channel_start",
             )
             self._channels[key] = channel
         self._channels.move_to_end(key)
@@ -216,6 +221,8 @@ class TraceCorrelator:
             if isinstance(client, str) and client:
                 span_id = self._client_event(key, client, channel, event, spans)
         elif event.type == "channel_stop":
+            if not channel.saw_start:
+                channel.start_ns = min(channel.start_ns, _start_time(event))
             spans.extend(
                 self._close_channel(
                     key,

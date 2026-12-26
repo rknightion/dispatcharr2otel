@@ -51,6 +51,7 @@ spans:
       - ref: dispatcharr.stream.previous.id
       - ref: dispatcharr.event.reason
       - ref: dispatcharr.event.duration
+      - ref: dispatcharr.stream.reconnect.attempt
       - ref: error.type
   - type: dispatcharr.m3u.refresh
     kind: internal

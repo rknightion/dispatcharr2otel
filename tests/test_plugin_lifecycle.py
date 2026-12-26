@@ -404,7 +404,7 @@ def test_otlp_diagnostics_warning_not_repeated_on_every_tick(
 def test_otlp_diagnostics_probe_success_does_not_resume_auth_pause(
     host: _Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    host.file.write_bytes(_FILE_LINE)
+    host.file.write_bytes(_FILE_LINE * 2)
     host.receiver.statuses.append(401)
     instance = Plugin()
     context = host.context()
@@ -430,7 +430,7 @@ def test_otlp_diagnostics_probe_success_does_not_resume_auth_pause(
 def test_exporter_status_reports_delivery_and_auth_pause_to_a_different_worker(
     host: _Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    host.file.write_bytes(_FILE_LINE)
+    host.file.write_bytes(_FILE_LINE * 2)
     host.settings["otlp_headers"] = "Authorization=Bearer synthetic-header-canary"
     host.receiver.statuses.extend([204, 401])
     follower = Plugin()
@@ -444,8 +444,6 @@ def test_exporter_status_reports_delivery_and_auth_pause_to_a_different_worker(
         assert result["status"] == "ok" and result["auth_paused"] is False
         assert result["signals"]["logs"]["last_success"] > 0
         assert result["signals"]["logs"]["last_failure"] is None
-        with host.file.open("ab") as stream:
-            stream.write(_FILE_LINE)
 
     def rejected() -> None:
         result = follower.run("exporter_status", {}, {})
@@ -499,7 +497,7 @@ def test_exporter_status_is_unavailable_without_a_fresh_snapshot(
 def test_file_and_event_acks_keep_independent_durable_progress_and_only_retry_remainders(
     host: _Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    host.file.write_bytes(_FILE_LINE * 501)
+    host.file.write_bytes(_FILE_LINE * 502)
     inode = host.file.stat().st_ino
     host.query.data.extend(_row(i) for i in range(1, 502))
     host.receiver.statuses.extend([204, 500, 204, 500, 204, 204, 204, 500, 204, 204])
@@ -544,17 +542,15 @@ def test_file_and_event_acks_keep_independent_durable_progress_and_only_retry_re
 
     def after_third() -> None:
         nonlocal deny_final
-        assert host.cursors() == (inode, 501 * len(_FILE_LINE), 500)
-        assert host.receiver.signals[8:] == ["logs"]
-        assert host.receiver.received[8] == host.receiver.received[7]
+        assert host.cursors() == (inode, 502 * len(_FILE_LINE), 500)
+        assert host.receiver.signals[8:] == ["logs", "logs"]
+        assert b"file-record" in host.receiver.received[8][1]
+        assert host.receiver.received[9] == host.receiver.received[7]
         assert host.query.reads == [0, 500]
-        with host.file.open("ab") as f:
-            f.write(_FILE_LINE)
         deny_final = False
 
     def after_fourth() -> None:
-        assert host.receiver.signals[9:] == ["logs"]
-        assert b"file-record" in host.receiver.received[9][1]
+        assert host.receiver.signals[10:] == []
         assert host.cursors() == (inode, 502 * len(_FILE_LINE), 501)
         assert host.query.reads == [0, 500]
 
@@ -726,7 +722,7 @@ def test_host_stop_flushes_open_spans_with_no_retry_and_clears_leader_flag(
 def test_settings_and_redis_failure_cleanup_do_not_expose_errors_or_stop_siblings(
     host: _Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    host.file.write_bytes(_FILE_LINE)
+    host.file.write_bytes(_FILE_LINE * 2)
     host.query.failure = True
     instance = Plugin()
 

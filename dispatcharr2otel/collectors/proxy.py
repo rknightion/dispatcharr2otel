@@ -458,7 +458,7 @@ class ProxyCollector:
                     duration,
                     sent,
                     avg,
-                    avg,
+                    None,
                 ),
             )
         self._active(_VOD, len(sessions))
@@ -530,7 +530,7 @@ class ProxyCollector:
                         duration,
                         sent,
                         rate,
-                        rate,
+                        None,
                         text(client.get("username")),
                     ),
                 )

@@ -313,6 +313,7 @@ class _LeaderService:
                 logs.FileCursor(self.state.log_inode, self.state.log_offset),
                 start_from_end=self.config.start_from_end,
                 include_source_urls=self.config.include_source_urls,
+                monotonic_now=monotonic(),
             )
             self.file_pending = _LogDelivery(batch.records, batch.cursor_after)
         if self.file_pending.send(

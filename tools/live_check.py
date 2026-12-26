@@ -164,8 +164,14 @@ def _payloads(directory: Path) -> tuple[dict[str, bytes], dict[str, Counter[str]
             include_source_urls=False,
             correlator=traces.TraceCorrelator(INSTANCE),
         )
-    file_batch = logs.LogFileTailer(path).poll(
+    file_tailer = logs.LogFileTailer(path)
+    file_batch = file_tailer.poll(
         logs.FileCursor(None, 0),
+        start_from_end=False,
+        include_source_urls=False,
+    )
+    file_batch = file_tailer.poll(
+        file_batch.checkpoint,
         start_from_end=False,
         include_source_urls=False,
     )

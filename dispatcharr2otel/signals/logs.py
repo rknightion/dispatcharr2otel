@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from ipaddress import ip_address
 from math import isfinite
 from pathlib import Path
-from time import time_ns
+from time import monotonic, time_ns
 from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import unquote
 from uuid import UUID
@@ -30,6 +30,8 @@ _DEFAULT_PATH = Path("/data/logs/dispatcharr.log")
 _MAX_LINES = 2_000
 _MAX_READ = 2_000_000
 _MAX_RECORD = 16 * 1024
+_MULTILINE_FLUSH_SECONDS = 10.0
+_MULTILINE_FLUSH_POLLS = 3
 _EVENT_PAGE = 500
 _EVENT_PAGES = 4
 _NANOSECOND = 1_000_000_000
@@ -166,9 +168,19 @@ class _FileRecord:
     level: str
     source: str
     body: str
+    start: int
     tail: FileCursor
     size: int
     truncated: bool
+
+
+@dataclass
+class _HeldRecord:
+    inode: int | None
+    start: int
+    end: int
+    since: float
+    polls: int
 
 
 class LogFileTailer:
@@ -177,6 +189,7 @@ class LogFileTailer:
     def __init__(self, path: Path = _DEFAULT_PATH) -> None:
         self._path = path
         self._unavailable = False
+        self._held: _HeldRecord | None = None
 
     def poll(
         self,
@@ -185,9 +198,11 @@ class LogFileTailer:
         start_from_end: bool,
         include_source_urls: bool,
         observed_ns: int | None = None,
+        monotonic_now: float | None = None,
     ) -> FileBatch:
         """Read one bounded tick. Byte offsets always describe a specific inode."""
         observed = time_ns() if observed_ns is None else observed_ns
+        now = monotonic() if monotonic_now is None else monotonic_now
         budget = _ReadBudget()
         records: list[LogRecordData] = []
         tails: list[FileCursor] = []
@@ -195,14 +210,19 @@ class LogFileTailer:
             with open(self._path, "rb") as current:
                 st = os.fstat(current.fileno())
                 if cursor.inode is None and start_from_end:
+                    self._held = None
                     return FileBatch((), (), FileCursor(st.st_ino, st.st_size))
                 if cursor.inode == st.st_ino:
-                    offset = cursor.offset if st.st_size >= cursor.offset else 0
+                    if st.st_size >= cursor.offset:
+                        offset = cursor.offset
+                    else:
+                        offset = 0
+                        self._held = None
                 else:
                     offset = 0
                     if cursor.inode is not None:
                         rotated = self._drain_rotated(
-                            cursor, budget, records, tails, observed, include_source_urls
+                            cursor, budget, records, tails, observed, include_source_urls, now
                         )
                         if rotated is not None:
                             return FileBatch(tuple(records), tuple(tails), rotated)
@@ -215,11 +235,13 @@ class LogFileTailer:
                     observed,
                     include_source_urls,
                     sealed=False,
+                    now=now,
                 )
         except OSError:
             if not self._unavailable:
                 _LOG.info("Container log file unavailable; SystemEvents are independent.")
                 self._unavailable = True
+            self._held = None
             return FileBatch((), (), cursor)
         self._unavailable = False
         return FileBatch(tuple(records), tuple(tails), end)
@@ -232,7 +254,9 @@ class LogFileTailer:
         tails: list[FileCursor],
         observed: int,
         include_urls: bool,
+        now: float,
     ) -> FileCursor | None:
+        self._held = None
         try:
             with open(self._path.with_suffix(self._path.suffix + ".1"), "rb") as old:
                 st = os.fstat(old.fileno())
@@ -241,11 +265,52 @@ class LogFileTailer:
                 if st.st_size < cursor.offset:
                     cursor = FileCursor(cursor.inode, 0)
                 end, eof = self._read(
-                    old, cursor, budget, records, tails, observed, include_urls, sealed=True
+                    old,
+                    cursor,
+                    budget,
+                    records,
+                    tails,
+                    observed,
+                    include_urls,
+                    sealed=True,
+                    now=now,
                 )
                 return None if eof else end
         except FileNotFoundError:
             return None
+
+    def _should_hold(
+        self,
+        pending: _FileRecord,
+        inode: int | None,
+        offset: int,
+        records: list[LogRecordData],
+        *,
+        sealed: bool,
+        at_eof: bool,
+        now: float,
+    ) -> bool:
+        if not at_eof:
+            if not sealed:
+                self._held = None
+            # Keep a budget-boundary entry whole on the next poll unless it filled the tick alone.
+            return bool(records)
+        if sealed:
+            return False
+        held = self._held
+        if held is not None and held.inode == inode and held.start == pending.start:
+            if offset == held.end:
+                self._held = None
+                return False
+            if offset > held.end:
+                polls = held.polls + 1
+                if polls >= _MULTILINE_FLUSH_POLLS or now - held.since >= _MULTILINE_FLUSH_SECONDS:
+                    self._held = None
+                    return False
+                self._held = _HeldRecord(inode, pending.start, offset, held.since, polls)
+                return True
+        self._held = _HeldRecord(inode, pending.start, offset, now, 1)
+        return True
 
     def _read(
         self,
@@ -258,6 +323,7 @@ class LogFileTailer:
         include_urls: bool,
         *,
         sealed: bool,
+        now: float,
     ) -> tuple[FileCursor, bool]:
         offset = cursor.offset
         if not budget.lines or budget.size <= 1:
@@ -270,6 +336,7 @@ class LogFileTailer:
         file.seek(offset)
         pending: _FileRecord | None = None
         eof = False
+        partial_eof = False
         while budget.lines and budget.size:
             room = min(budget.size, _MAX_RECORD + 1)
             raw = file.readline(room)
@@ -285,7 +352,9 @@ class LogFileTailer:
                 and len(raw) <= _MAX_RECORD
                 and (len(raw) == room or not sealed)
             ):
+                partial_eof = not sealed and len(raw) < room
                 break  # Retry a short partial line from its beginning; emit no prefix.
+            line_start = offset
             offset += len(raw)
             tail = FileCursor(cursor.inode, offset)
             if fragment:
@@ -309,7 +378,14 @@ class LogFileTailer:
                 safe_source = source if _SOURCE.fullmatch(source) else "unknown"
                 body = "[TRUNCATED]" if oversize else body
                 pending = _FileRecord(
-                    _unix_ns(instant), level, safe_source, body, tail, len(raw), oversize
+                    _unix_ns(instant),
+                    level,
+                    safe_source,
+                    body,
+                    line_start,
+                    tail,
+                    len(raw),
+                    oversize,
                 )
             elif pending is not None:
                 pending.tail = tail
@@ -325,7 +401,19 @@ class LogFileTailer:
                     pending.body = "[TRUNCATED]"
                     pending.truncated = True
         if pending is not None:
+            if self._should_hold(
+                pending,
+                cursor.inode,
+                offset,
+                records,
+                sealed=sealed,
+                at_eof=eof or partial_eof,
+                now=now,
+            ):
+                return FileCursor(cursor.inode, pending.start), False
             self._append(pending, records, tails, observed, include_urls)
+        if not sealed:
+            self._held = None
         return FileCursor(cursor.inode, offset), eof
 
     def _append(

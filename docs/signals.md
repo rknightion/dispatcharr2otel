@@ -19,11 +19,13 @@ When upgrading, update your dashboards and alerts to use the replacement names a
 
 If a telemetry item cannot fit in a protobuf request on its own, the exporter counts it once with `error.type=oversized` on that signal's item counter. It does not acknowledge the item or count the items left unsent after it. A later export that retries and rejects the same item counts it again, so this is not a measure of permanent loss.
 
+When the receiver answers HTTP 200 with a `partial_success` rejection count, the exporter counts the rejected items once with `error.type=rejected` and the accepted remainder normally, warns, acknowledges the chunk, and carries on without retrying it.
+
 By default `client_identity_mode` groups sessions by device and app instead of putting a client ID on every series. `client_device_map` takes precedence over `resolve_client_hostnames`, which enables cached UDP PTR lookups via the container's resolver. Lookups are bounded by a 250 ms budget per miss and eight misses per metrics tick; an unresolved name falls back to the normal identity rules. Use `channel_aggregate` to reduce cardinality further. Enable `full_client_id` only if the added dimensions on numeric client metrics are useful. Review `include_client_ip` separately if your receiver must not retain client IPs in metrics.
 
 ## Logs
 
-The file tailer follows `/data/logs/dispatcharr.log` across rotation and truncation. It preserves severity and groups continuation lines with their record. The separate `SystemEvent` poller emits named, structured lifecycle records using a field allowlist. `start_from_end` controls where a new cursor begins, not where an existing cursor resumes. `log_poll_interval_seconds` controls the polling cadence.
+The file tailer follows `/data/logs/dispatcharr.log` across rotation and truncation. It preserves severity, groups continuation lines with their record across polls, and uses a bounded flush so the last entry is still sent. The separate `SystemEvent` poller emits named, structured lifecycle records using a field allowlist. `start_from_end` controls where a new cursor begins, not where an existing cursor resumes. `log_poll_interval_seconds` controls the polling cadence.
 
 Credentials are scrubbed from recognised log formats even with `include_source_urls` on. Keep it off to hide remaining HTTP(S) URLs in logs and event-derived traces. Where supported, the metric opt-in adds an M3U server hostname, not a provider URL. Structured events can still include client addresses, usernames and user agents where the schema allows them. The metric client-identity controls do not switch off these event fields.
 

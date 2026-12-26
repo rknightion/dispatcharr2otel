@@ -825,7 +825,7 @@ class OtlpHttpExporter:
         return bool(self._auth_paused_signals), self._delivery.copy()
 
     def export_metrics(self, series: Sequence[MetricSeries], stop_event: StopEvent) -> bool:
-        """Return True only if all datapoints were acknowledged."""
+        """Return True when every chunk finishes, including OTLP partial-success responses."""
         return self._export(
             "metrics",
             _metric_items(series),
@@ -841,7 +841,7 @@ class OtlpHttpExporter:
         *,
         on_chunk_ack: Callable[[int], None] | None = None,
     ) -> bool:
-        """On each full ACK call on_chunk_ack with the cumulative exclusive record index."""
+        """On each finished chunk call on_chunk_ack with the cumulative exclusive index."""
         return self._export(
             "logs",
             ((None, _message(2, _log(r))) for r in records),
@@ -933,17 +933,18 @@ class OtlpHttpExporter:
             if stop_event.is_set():
                 return False
             attempt = self._send(signal, payload, stop_event, deadline, max_retries)
-            if not attempt.ok:
+            if not attempt.ok and not attempt.rejected:
                 if attempt.reason is not None:
                     self._drop(signal, attempt.reason, count - acknowledged)
-                self._rejected += attempt.rejected
-                if attempt.rejected:  # A partial success: the receiver took the rest.
-                    rejected = min(attempt.rejected, size)
-                    self._count_exported(signal, "rejected", rejected)
-                    self._count_exported(signal, "", size - rejected)
                 return False
             acknowledged += size
-            self._count_exported(signal, "", size)
+            if attempt.rejected:  # OTLP partial_success: MUST NOT retry; acknowledge and carry on.
+                self._rejected += attempt.rejected
+                rejected = min(attempt.rejected, size)
+                self._count_exported(signal, "rejected", rejected)
+                self._count_exported(signal, "", size - rejected)
+            else:
+                self._count_exported(signal, "", size)
             if on_chunk_ack is not None:
                 on_chunk_ack(acknowledged)
             if acknowledged == count:
