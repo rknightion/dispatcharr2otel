@@ -8,11 +8,14 @@ import gzip
 import logging
 import socket
 import ssl
+import subprocess
 from collections import deque
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from shutil import which
 from struct import unpack
 from threading import Event, Thread
 from time import monotonic, sleep
@@ -228,7 +231,7 @@ class WireServer:
 
 
 @contextmanager
-def _wire_server() -> Generator[WireServer]:
+def _wire_server(tls: ssl.SSLContext | None = None) -> Generator[WireServer]:
     wire = WireServer()
 
     class Handler(BaseHTTPRequestHandler):
@@ -270,7 +273,11 @@ def _wire_server() -> Generator[WireServer]:
             self.do_POST()
 
     with ThreadingHTTPServer(("localhost", 0), Handler) as server:
-        wire.endpoint = f"http://localhost:{server.server_port}/otlp"
+        scheme = "http"
+        if tls is not None:
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
+            scheme = "https"
+        wire.endpoint = f"{scheme}://localhost:{server.server_port}/otlp"
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
         thread.start()
         try:
@@ -747,6 +754,121 @@ def test_unloadable_ca_bundle_is_named(
     assert [record.getMessage() for record in caplog.records] == [
         "OTLP traces export failed: the CA bundle could not be loaded"
     ]
+
+
+def test_mutual_tls_exports_and_rejects_encrypted_client_key_without_prompt(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    executable = which("openssl")
+    assert executable, "The local TLS fixture requires the OpenSSL CLI."
+
+    def openssl(*args: str) -> None:
+        subprocess.run(
+            (executable, *args),
+            cwd=tmp_path,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=True,
+            timeout=10,
+        )
+
+    openssl(
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-days",
+        "2",
+        "-subj",
+        "/CN=Synthetic test CA",
+        "-addext",
+        "basicConstraints=critical,CA:TRUE",
+        "-addext",
+        "keyUsage=critical,keyCertSign,cRLSign",
+        "-addext",
+        "subjectKeyIdentifier=hash",
+        "-keyout",
+        "ca.key",
+        "-out",
+        "ca.pem",
+    )
+    (tmp_path / "leaf.ext").write_text(
+        "[server]\nauthorityKeyIdentifier=keyid\nsubjectAltName=DNS:localhost\n"
+        "extendedKeyUsage=serverAuth\n"
+        "[client]\nauthorityKeyIdentifier=keyid\nextendedKeyUsage=clientAuth\n",
+        encoding="utf-8",
+    )
+    for role in ("server", "client"):
+        openssl(
+            "req",
+            "-new",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-subj",
+            f"/CN={role}",
+            "-keyout",
+            f"{role}.key",
+            "-out",
+            f"{role}.csr",
+        )
+        openssl(
+            "x509",
+            "-req",
+            "-in",
+            f"{role}.csr",
+            "-CA",
+            "ca.pem",
+            "-CAkey",
+            "ca.key",
+            "-CAcreateserial",
+            "-days",
+            "2",
+            "-out",
+            f"{role}.pem",
+            "-extfile",
+            "leaf.ext",
+            "-extensions",
+            role,
+        )
+    openssl(
+        "pkey",
+        "-in",
+        "client.key",
+        "-aes-256-cbc",
+        "-passout",
+        "pass:synthetic",
+        "-out",
+        "encrypted-key-canary.pem",
+    )
+    ca = tmp_path / "ca.pem"
+    server = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH, cafile=str(ca))
+    server.verify_mode = ssl.CERT_REQUIRED
+    server.load_cert_chain(tmp_path / "server.pem", tmp_path / "server.key")
+    with _wire_server(server) as wire:
+        context = {
+            "data_dir": tmp_path,
+            "settings": {"otlp_endpoint": wire.endpoint, "otlp_ca_bundle": str(ca)},
+        }
+        exporter = OtlpHttpExporter(parse_settings(context), _RESOURCE)
+        assert not exporter.export_traces([_SPAN], Event(), max_retries=0)
+        assert not wire.received
+
+        context["settings"].update(
+            otlp_client_certificate="client.pem", otlp_client_key="client.key"
+        )
+        exporter.update_config(parse_settings(context), _RESOURCE)
+        assert exporter.export_traces([_SPAN], Event(), deadline_seconds=2, max_retries=0)
+        assert [path for path, _, _ in wire.received] == ["/otlp/v1/traces"]
+
+        capfd.readouterr()
+        context["settings"]["otlp_client_key"] = "encrypted-key-canary.pem"
+        result = probe_connection(parse_settings(context))
+        assert result["status"] == "error" and "TLS client certificate or key" in result["message"]
+        assert "encrypted-key-canary" not in result["message"]
+        assert not capfd.readouterr().err
+        assert [path for path, _, _ in wire.received] == ["/otlp/v1/traces"]
 
 
 def test_trace_flush_passes_remaining_deadline_and_never_retries_when_disabled(

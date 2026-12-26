@@ -119,6 +119,24 @@
       "section": "sec_otlp"
     },
     {
+      "id": "otlp_client_certificate",
+      "label": "TLS client certificate",
+      "type": "file",
+      "accept": ".pem,.crt",
+      "default": "",
+      "help_text": "Optional PEM certificate chain for mutual TLS. Set together with the client key.",
+      "section": "sec_otlp"
+    },
+    {
+      "id": "otlp_client_key",
+      "label": "TLS client key",
+      "type": "file",
+      "accept": ".pem,.key",
+      "default": "",
+      "help_text": "Unencrypted PEM private key for the client certificate.",
+      "section": "sec_otlp"
+    },
+    {
       "id": "export_timeout_seconds",
       "label": "OTLP socket timeout (seconds)",
       "type": "number",

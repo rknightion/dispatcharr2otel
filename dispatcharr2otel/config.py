@@ -55,6 +55,8 @@ class RuntimeConfig:
     otlp_traces_headers: tuple[tuple[str, str], ...] = ()
     otlp_compression: Literal["gzip", "none"] = "gzip"
     otlp_ca_bundle: str = ""
+    otlp_client_certificate: str = ""
+    otlp_client_key: str = ""
     export_timeout_seconds: float = 2.0
     service_name: str = "dispatcharr"
     service_namespace: str = ""
@@ -174,6 +176,26 @@ def _headers(raw: object) -> tuple[tuple[str, str], ...]:
     return tuple(sorted(headers.items()))
 
 
+def _client_tls_error(certificate: str, key: str) -> str | None:
+    if bool(certificate) != bool(key):
+        return "Configure otlp_client_certificate and otlp_client_key together."
+    return None
+
+
+def _tls_file(path: str, data_dir: Any) -> str:
+    if "\x00" in path:
+        raise ValueError
+    if not path or os.path.isabs(path):
+        return path
+    if not data_dir:
+        raise ValueError
+    base = os.path.abspath(data_dir)
+    full_path = os.path.abspath(os.path.join(base, path))
+    if os.path.commonpath((base, full_path)) != base:
+        raise ValueError
+    return full_path
+
+
 def _number(value: object, default: float, low: float, high: float) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return default
@@ -241,22 +263,20 @@ def parse_settings(context: Mapping[str, Any]) -> RuntimeConfig:
     ):
         error = error or "Configure otlp_endpoint or a full URL for every enabled OTLP signal."
 
-    ca_bundle = _text(settings.get("otlp_ca_bundle"))
-    if ca_bundle:
-        data_dir = context.get("data_dir")
+    certificate = _text(settings.get("otlp_client_certificate"))
+    key = _text(settings.get("otlp_client_key"))
+    error = error or _client_tls_error(certificate, key)
+    tls_files: dict[str, str] = {}
+    for setting, path in (
+        ("otlp_ca_bundle", _text(settings.get("otlp_ca_bundle"))),
+        ("otlp_client_certificate", certificate),
+        ("otlp_client_key", key),
+    ):
         try:
-            if "\x00" in ca_bundle:
-                raise ValueError
-            if not os.path.isabs(ca_bundle):
-                if not data_dir:
-                    raise ValueError
-                base = os.path.abspath(data_dir)
-                ca_bundle = os.path.abspath(os.path.join(base, ca_bundle))
-                if os.path.commonpath((base, ca_bundle)) != base:
-                    raise ValueError
+            tls_files[setting] = _tls_file(path, context.get("data_dir"))
         except (TypeError, ValueError, OSError):
-            error = error or "otlp_ca_bundle must be an absolute path or a file under data_dir."
-            ca_bundle = ""
+            error = error or f"{setting} must be an absolute path or a file under data_dir."
+            tls_files[setting] = ""
 
     environment = _text(settings.get("deployment_environment"))
     mode = settings.get("client_identity_mode")
@@ -270,7 +290,9 @@ def parse_settings(context: Mapping[str, Any]) -> RuntimeConfig:
         otlp_logs_headers=headers["otlp_logs"],
         otlp_traces_headers=headers["otlp_traces"],
         otlp_compression="none" if settings.get("otlp_compression") == "none" else "gzip",
-        otlp_ca_bundle=ca_bundle,
+        otlp_ca_bundle=tls_files["otlp_ca_bundle"],
+        otlp_client_certificate=tls_files["otlp_client_certificate"],
+        otlp_client_key=tls_files["otlp_client_key"],
         export_timeout_seconds=_number(settings.get("export_timeout_seconds"), 2.0, 1.0, 2.5),
         service_name=_text(settings.get("service_name")) or "dispatcharr",
         service_namespace=_text(settings.get("service_namespace")),

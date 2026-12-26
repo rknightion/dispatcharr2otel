@@ -20,7 +20,7 @@ from io import BufferedReader, RawIOBase
 from socket import SocketIO, gaierror, socket
 from struct import error as StructError
 from struct import pack
-from typing import Final, Literal, Protocol
+from typing import Final, Literal, Never, Protocol
 from urllib import request
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 from . import _semconv as sem
 from ._dispatcharr import require_outbound_network
 from ._metadata import VERSION
-from .config import SIGNALS, RuntimeConfig, Signal, _endpoint_error
+from .config import SIGNALS, RuntimeConfig, Signal, _client_tls_error, _endpoint_error
 
 DEFAULT_METRICS_PATH = "/v1/metrics"
 DEFAULT_LOGS_PATH = "/v1/logs"
@@ -597,6 +597,11 @@ class _OtlpHandler(request.HTTPHandler, request.HTTPSHandler):
         return self.do_open(HTTPSConnection, req, context=self._tls)
 
 
+def _reject_key_password() -> Never:
+    # Providing a callback prevents OpenSSL's default interactive password prompt.
+    raise ValueError("Encrypted TLS client keys are not supported.")
+
+
 class _NoRedirect(request.HTTPRedirectHandler):
     # Decline before parsing Location. The default error handler raises for the original response.
     def http_error_302(self, req, fp, code, msg, headers) -> None:
@@ -684,6 +689,7 @@ _NETWORK_CAUSES: Final = {
     "unreachable": "network unreachable",
     "blocked": "outbound network blocked by Dispatcharr",
     "ca_bundle": "the CA bundle could not be loaded",
+    "client_tls": "the TLS client certificate or key could not be loaded",
     "invalid_response": "invalid or truncated response",
 }
 
@@ -868,8 +874,10 @@ class OtlpHttpExporter:
 
     def _validation_error(self, signal: Signal) -> str | None:
         config = self._config
-        if config.validation_error:
-            return config.validation_error
+        if error := config.validation_error or _client_tls_error(
+            config.otlp_client_certificate, config.otlp_client_key
+        ):
+            return error
         if override := config.endpoint_override(signal):
             return _endpoint_error(override, setting=f"otlp_{signal}_endpoint") or (
                 _endpoint_error(config.otlp_endpoint) if config.otlp_endpoint else None
@@ -1054,18 +1062,27 @@ class OtlpHttpExporter:
         stop_event: StopEvent | None = None,
         probe: bool = False,
     ) -> _Attempt:
+        config = self._config
+        if self._opener is None:
+            try:
+                tls = ssl.create_default_context(cafile=config.otlp_ca_bundle or None)
+            except (OSError, ValueError):
+                return _Attempt(reason="network", detail="ca_bundle")
+            if config.otlp_client_certificate:
+                try:
+                    tls.load_cert_chain(
+                        config.otlp_client_certificate,
+                        config.otlp_client_key,
+                        password=_reject_key_password,
+                    )
+                except (OSError, ValueError):
+                    return _Attempt(reason="network", detail="client_tls")
+            # urlopen's default redirect handler follows POST redirects as GETs. An
+            # isolated opener avoids leaking headers and falsely ACKing a redirect.
+            self._opener = request.build_opener(
+                request.ProxyHandler({}), _OtlpHandler(tls), _NoRedirect()
+            )
         try:
-            if self._opener is None:
-                tls = ssl.create_default_context(cafile=self._config.otlp_ca_bundle or None)
-                # urlopen's default redirect handler follows POST redirects as GETs. An
-                # isolated opener avoids leaking headers and falsely ACKing a redirect.
-                self._opener = request.build_opener(
-                    request.ProxyHandler({}), _OtlpHandler(tls), _NoRedirect()
-                )
-        except (OSError, ValueError):
-            return _Attempt(reason="network", detail="ca_bundle")
-        try:
-            config = self._config
             base = config.otlp_endpoint
             override = config.endpoint_override(signal)
             url = override or signal_url(base, _SIGNAL_PATHS[signal])

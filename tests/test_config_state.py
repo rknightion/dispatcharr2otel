@@ -218,6 +218,21 @@ def test_missing_data_dir_rejects_relative_ca_and_getter_error_is_safe() -> None
     assert "settings-error-canary" not in str(public)
 
 
+@pytest.mark.parametrize("setting", ["otlp_client_certificate", "otlp_client_key"])
+def test_client_tls_requires_both_files(setting: str, tmp_path: Path) -> None:
+    context = {
+        "data_dir": tmp_path,
+        "settings": {"otlp_endpoint": _ENDPOINT, setting: "client-file-canary.pem"},
+    }
+    config = parse_settings(context)
+    assert config.validation_error
+    assert "otlp_client_certificate" in config.validation_error
+    assert "otlp_client_key" in config.validation_error
+    result = Plugin().run("test_connection", {}, context)
+    assert result == {"status": "error", "message": config.validation_error}
+    assert "client-file-canary" not in result["message"]
+
+
 def test_plugin_actions_do_not_echo_operator_inputs() -> None:
     plugin = Plugin()
     context = {"settings": {"otlp_endpoint": "ftp://collector.example/endpoint-canary"}}
