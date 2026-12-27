@@ -20,7 +20,7 @@ from struct import unpack
 from threading import Event, Thread
 from time import monotonic, sleep
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar, Self
 from urllib.error import URLError
 
 import pytest
@@ -1130,3 +1130,162 @@ def test_ca_loading_error_uses_a_fixed_public_message(
     assert result["status"] == "error" and not wire_server.received
     assert loaded == ["/synthetic/synthetic-ca-path-canary.pem"]
     assert "synthetic-ca-" not in repr(result)
+
+
+class _StubOkResponse:
+    status = 200
+    length = 0
+    headers: ClassVar[dict[str, str]] = {}
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        pass
+
+
+@pytest.mark.parametrize("use_parse_settings", [True, False])
+def test_non_loopback_http_with_headers_is_blocked_in_exporter_and_test_connection(
+    monkeypatch: pytest.MonkeyPatch, use_parse_settings: bool
+) -> None:
+    attempted: list[str] = []
+
+    def fake_open(opener: object, req: otlp.request.Request, *, timeout: float) -> _StubOkResponse:
+        attempted.append(req.full_url)
+        return _StubOkResponse()
+
+    monkeypatch.setattr(otlp.request.OpenerDirector, "open", fake_open)
+
+    def make_config(
+        *,
+        otlp_endpoint: str = "",
+        otlp_headers: str = "",
+        otlp_logs_endpoint: str = "",
+        otlp_logs_headers: str = "",
+    ) -> RuntimeConfig:
+        if use_parse_settings:
+            return parse_settings(
+                {
+                    "settings": {
+                        "otlp_endpoint": otlp_endpoint,
+                        "otlp_headers": otlp_headers,
+                        "otlp_logs_endpoint": otlp_logs_endpoint,
+                        "otlp_logs_headers": otlp_logs_headers,
+                        "otlp_compression": "none",
+                    }
+                }
+            )
+        return RuntimeConfig(
+            otlp_endpoint=otlp_endpoint,
+            otlp_headers=(("authorization", otlp_headers.split("=", 1)[1]),)
+            if otlp_headers
+            else (),
+            otlp_logs_endpoint=otlp_logs_endpoint,
+            otlp_logs_headers=(("authorization", otlp_logs_headers.split("=", 1)[1]),)
+            if otlp_logs_headers
+            else (),
+            otlp_compression="none",
+        )
+
+    base_config = make_config(
+        otlp_endpoint="http://collector.example:4318",
+        otlp_headers="Authorization=Bearer base-secret-canary",
+    )
+    probe = probe_connection(base_config)
+    assert probe["status"] == "error"
+    assert "OTLP/HTTP base endpoint" in probe["message"]
+    assert "OTLP headers" in probe["message"]
+    assert "HTTPS" in probe["message"]
+    assert "base-secret-canary" not in probe["message"]
+    assert "collector.example" not in probe["message"]
+
+    base_exporter = OtlpHttpExporter(base_config, _RESOURCE)
+    assert not base_exporter.export_metrics([_GAUGE], StopProbe())
+    assert not base_exporter.export_logs([_LOG], StopProbe())
+    assert not base_exporter.export_traces([_SPAN], StopProbe())
+
+    logs_override_config = make_config(
+        otlp_endpoint="https://collector.example:4318",
+        otlp_logs_endpoint="http://logs.example:4318/v1/logs",
+        otlp_logs_headers="Authorization=Bearer logs-secret-canary",
+    )
+    logs_exporter = OtlpHttpExporter(logs_override_config, _RESOURCE)
+    assert not logs_exporter.export_logs([_LOG], StopProbe())
+
+    same_origin_config = make_config(
+        otlp_endpoint="http://collector.example:4318",
+        otlp_headers="Authorization=Bearer inherited-secret-canary",
+        otlp_logs_endpoint="http://collector.example:4318/custom/logs",
+    )
+    same_origin_exporter = OtlpHttpExporter(same_origin_config, _RESOURCE)
+    assert not same_origin_exporter.export_logs([_LOG], StopProbe())
+    assert not attempted
+
+
+def test_non_loopback_http_accepted_cases_send_expected_headers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[tuple[str, dict[str, str]]] = []
+
+    def fake_open(opener: object, req: otlp.request.Request, *, timeout: float) -> _StubOkResponse:
+        sent.append((req.full_url, {k.lower(): v for k, v in req.header_items()}))
+        return _StubOkResponse()
+
+    monkeypatch.setattr(otlp.request.OpenerDirector, "open", fake_open)
+
+    # Remote https:// with base headers + different-origin http:// logs override without headers.
+    mixed = parse_settings(
+        {
+            "settings": {
+                "otlp_endpoint": "https://collector.example:4318",
+                "otlp_headers": "Authorization=Bearer base-canary",
+                "otlp_logs_endpoint": "http://logs.example:4318/v1/logs",
+                "otlp_compression": "none",
+            }
+        }
+    )
+    assert mixed.validation_error is None
+    assert probe_connection(mixed)["status"] == "ok"
+    exporter = OtlpHttpExporter(mixed, _RESOURCE)
+    assert exporter.export_metrics([_GAUGE], StopProbe())
+    assert exporter.export_logs([_LOG], StopProbe())
+    assert sent[0][0] == "https://collector.example:4318/v1/metrics"
+    assert sent[0][1]["authorization"] == "Bearer base-canary"
+    assert sent[1][0] == "https://collector.example:4318/v1/metrics"
+    assert sent[1][1]["authorization"] == "Bearer base-canary"
+    assert sent[2][0] == "http://logs.example:4318/v1/logs"
+    assert "authorization" not in sent[2][1]
+
+    # Remote http:// without headers.
+    sent.clear()
+    plain = parse_settings(
+        {
+            "settings": {
+                "otlp_endpoint": "http://collector.example:4318",
+                "otlp_compression": "none",
+            }
+        }
+    )
+    assert plain.validation_error is None
+    assert probe_connection(plain)["status"] == "ok"
+    assert OtlpHttpExporter(plain, _RESOURCE).export_metrics([_GAUGE], StopProbe())
+    assert [url for url, _ in sent] == ["http://collector.example:4318/v1/metrics"] * 2
+    assert all("authorization" not in headers for _, headers in sent)
+
+    # Loopback http:// (localhost, 127.0.0.1, [::1]) with headers.
+    for host in ("localhost", "127.0.0.1", "[::1]"):
+        sent.clear()
+        loopback = parse_settings(
+            {
+                "settings": {
+                    "otlp_endpoint": f"http://{host}:4318",
+                    "otlp_headers": "Authorization=Bearer loopback-canary",
+                    "otlp_compression": "none",
+                }
+            }
+        )
+        assert loopback.validation_error is None
+        assert probe_connection(loopback)["status"] == "ok"
+        assert OtlpHttpExporter(loopback, _RESOURCE).export_metrics([_GAUGE], StopProbe())
+        assert [url for url, _ in sent] == [f"http://{host}:4318/v1/metrics"] * 2
+        assert all(headers["authorization"] == "Bearer loopback-canary" for _, headers in sent)
