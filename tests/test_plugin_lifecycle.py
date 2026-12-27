@@ -353,7 +353,7 @@ def test_otlp_diagnostics_connection_failure(
                 raise socket.gaierror(socket.EAI_NONAME, _HOST_ERROR)
 
             monkeypatch.setattr(socket, "getaddrinfo", fail_lookup)
-            host.settings["otlp_endpoint"] = "http://synthetic.invalid/synthetic-path"
+            host.settings["otlp_endpoint"] = "https://synthetic.invalid/synthetic-path"
         else:
             host.settings["otlp_endpoint"] += "/synthetic-path"
             host.receiver.statuses.append(404)
@@ -363,7 +363,13 @@ def test_otlp_diagnostics_connection_failure(
     assert cause in result["message"]
     assert all(
         marker not in result["message"]
-        for marker in ("http://", "synthetic-path", "synthetic-header-canary", _HOST_ERROR)
+        for marker in (
+            "http://",
+            "https://",
+            "synthetic-path",
+            "synthetic-header-canary",
+            _HOST_ERROR,
+        )
     )
 
 
