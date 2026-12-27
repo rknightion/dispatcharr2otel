@@ -640,8 +640,12 @@ c_rate = ts(
     [
         q(
             f'dispatcharr_client_transfer_rate_bit_per_second{{{SEL}, dispatcharr_rate_kind="current"}}',
-            "{{dispatcharr_client_device}} ch {{dispatcharr_channel_number}}",
-        )
+            "{{dispatcharr_client_device}} ch {{dispatcharr_channel_number}} current",
+        ),
+        q(
+            f'dispatcharr_client_transfer_rate_bit_per_second{{{SEL}, dispatcharr_rate_kind="avg"}}',
+            "{{dispatcharr_client_device}} ch {{dispatcharr_channel_number}} avg",
+        ),
     ],
     unit="bps",
     description=CLIENT_DETAIL,
