@@ -21,9 +21,11 @@ jobs:
     uses: rknightion/.github/.github/workflows/changes.yml@4c357ce7cfb8d9b7f6282fd66125ec065daa7458 # v1.69.1
     with:
       version-files: |
-        pyproject.toml
+        pyproject.toml:toml:project.version
+        uv.lock:toml:package.dispatcharr2otel.version
         dispatcharr2otel/plugin.json:$.version
         dispatcharr2otel/__init__.py
+        registry/manifest.yaml
       vended-paths: |
         .agents/skills/**
         .claude/skills/**
