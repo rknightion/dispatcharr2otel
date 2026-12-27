@@ -1,4 +1,4 @@
-"""Compare the registry with the metrics a whole collection puts on the wire, both ways."""
+"""Compare the resolved registry with the exporter's metrics and log events."""
 
 from __future__ import annotations
 
@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from dispatcharr2otel import _semconv as sc
 from dispatcharr2otel.otlp import MetricSeries
+from dispatcharr2otel.signals import logs
 from tools import live_check
 
 _REFERENCE = Path(__file__).resolve().parents[1] / "docs" / "reference" / "telemetry.md"
@@ -48,3 +50,27 @@ def test_emitted_metrics_match_the_registry(
         assert (series.kind, series.unit) == (kind, unit), series.name
         for point in series.datapoints:
             assert {key for key, _ in point.attributes} <= declared, series.name
+
+
+def test_system_event_log_registry_parity() -> None:
+    reference = _REFERENCE.read_text(encoding="utf-8")
+    system_events = reference.split("### SystemEvent records")[1].split("## Traces")[0]
+    declared = {
+        event_type: (name, set(re.findall(r"`([^`]+)`", attributes)))
+        for event_type, name, attributes in re.findall(
+            r"^\| `(\w+)` \| `([a-z0-9_.]+)` \| ([^|]*)\|", system_events, re.MULTILINE
+        )
+    }
+    assert {event_type: name for event_type, (name, _) in declared.items()} == sc.SYSTEM_EVENT_NAMES
+
+    mapped = {
+        event_type: {attr for attr, _, _ in details}
+        for event_type, details in logs._DETAILS.items()
+    }
+    for event_type in logs._CHANNEL_EVENTS:
+        mapped[event_type].update(
+            {sc.ATTR_DISPATCHARR_CHANNEL_NAME, sc.ATTR_DISPATCHARR_CHANNEL_UUID}
+        )
+    for event_type in logs._ERRORS:
+        mapped[event_type].add(sc.ATTR_ERROR_TYPE)
+    assert mapped == {event_type: attributes for event_type, (_, attributes) in declared.items()}

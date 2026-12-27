@@ -129,14 +129,14 @@ credentials and authorisation headers must not enter telemetry.
 | `channel_stop` | `dispatcharr.channel.stop` | `dispatcharr.channel.name`, `dispatcharr.channel.uuid`, `dispatcharr.event.duration`, `dispatcharr.stream.id` | A proxy channel stopped. |
 | `client_connect` | `dispatcharr.client.connect` | `client.address`, `dispatcharr.channel.name`, `dispatcharr.channel.uuid`, `dispatcharr.client.id`, `user.name`, `user_agent.original` | A client connected to a proxy channel. |
 | `client_disconnect` | `dispatcharr.client.disconnect` | `client.address`, `dispatcharr.channel.name`, `dispatcharr.channel.uuid`, `dispatcharr.client.bytes_sent`, `dispatcharr.client.id`, `dispatcharr.event.duration`, `user.name`, `user_agent.original` | A client disconnected from a proxy channel. |
-| `epg_blocked` | `dispatcharr.epg.blocked` | `client.address`, `dispatcharr.event.reason`, `dispatcharr.output.profile.name`, `user.name`, `user_agent.original` | A request for a programme guide was blocked. |
+| `epg_blocked` | `dispatcharr.epg.blocked` | `client.address`, `dispatcharr.event.reason`, `dispatcharr.output.profile.name`, `user_agent.original` | A request for a programme guide was blocked. |
 | `epg_download` | `dispatcharr.epg.download` | `client.address`, `dispatcharr.event.channels`, `dispatcharr.output.profile.name`, `user.name`, `user_agent.original` | A client downloaded a programme guide. |
 | `epg_error` | `dispatcharr.epg.error` | `dispatcharr.epg.source.name`, `error.type` | Dispatcharr encountered a programme guide refresh error. |
 | `epg_refresh` | `dispatcharr.epg.refresh` | `dispatcharr.epg.channels.unmapped`, `dispatcharr.epg.programmes`, `dispatcharr.epg.programmes.skipped`, `dispatcharr.epg.source.name`, `dispatcharr.event.channels` | A programme guide source was refreshed. |
-| `login_failed` | `dispatcharr.auth.login_failed` | `client.address`, `dispatcharr.event.reason`, `user.name`, `user_agent.original` | A sign-in attempt failed. |
+| `login_failed` | `dispatcharr.auth.login_failed` | `client.address`, `dispatcharr.event.reason`, `user_agent.original` | A sign-in attempt failed. |
 | `login_success` | `dispatcharr.auth.login_success` | `client.address`, `user.name`, `user_agent.original` | A user signed in successfully. |
 | `logout` | `dispatcharr.auth.logout` | `client.address`, `user.name`, `user_agent.original` | A user signed out. |
-| `m3u_blocked` | `dispatcharr.m3u.blocked` | `client.address`, `dispatcharr.event.reason`, `dispatcharr.output.profile.name`, `user.name`, `user_agent.original` | A request for an M3U playlist was blocked. |
+| `m3u_blocked` | `dispatcharr.m3u.blocked` | `client.address`, `dispatcharr.event.reason`, `dispatcharr.output.profile.name`, `user_agent.original` | A request for an M3U playlist was blocked. |
 | `m3u_download` | `dispatcharr.m3u.download` | `client.address`, `dispatcharr.event.channels`, `dispatcharr.output.profile.name`, `user.name`, `user_agent.original` | A client downloaded an M3U playlist. |
 | `m3u_error` | `dispatcharr.m3u.error` | `dispatcharr.m3u.account.name`, `error.type` | Dispatcharr encountered an M3U refresh error. |
 | `m3u_refresh` | `dispatcharr.m3u.refresh` | `dispatcharr.event.duration`, `dispatcharr.m3u.account.name`, `dispatcharr.m3u.streams.created`, `dispatcharr.m3u.streams.deleted`, `dispatcharr.m3u.streams.processed`, `dispatcharr.m3u.streams.stale`, `dispatcharr.m3u.streams.updated` | An M3U account was refreshed. |

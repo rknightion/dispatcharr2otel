@@ -370,6 +370,37 @@ def _install_orm(monkeypatch, rows, *, fail=False):
     return pages, closes
 
 
+@pytest.mark.parametrize(
+    ("event_type", "details", "expected"),
+    [
+        (
+            "m3u_blocked",
+            {"reason": "Invalid XC credentials"},
+            {"dispatcharr.event.reason": "Invalid XC credentials"},
+        ),
+        (
+            "epg_blocked",
+            {"reason": "Network access denied (XC API)"},
+            {"dispatcharr.event.reason": "Network access denied (XC API)"},
+        ),
+        (
+            "login_failed",
+            {"reason": "Invalid credentials"},
+            {"dispatcharr.event.reason": "Invalid credentials"},
+        ),
+        ("login_success", {}, {"user.name": "example-viewer"}),
+        ("logout", {}, {"user.name": "example-viewer"}),
+    ],
+)
+def test_system_event_auth_attributes(monkeypatch, event_type, details, expected):
+    _install_orm(monkeypatch, [_row(1, event_type, user="example-viewer", **details)])
+
+    batch = SystemEventPoller().poll(None, start_from_end=False, include_source_urls=False)
+
+    (record,) = batch.records
+    assert dict(record.attributes) == expected
+
+
 def test_event_names_cover_pinned_dispatcharr_types_and_catchup_advances(monkeypatch):
     rows = [_row(i, _NAMES[(i - 1) % 24][0]) for i in range(1, 2002)] + [_row(2002, "future_event")]
     pages, closes = _install_orm(monkeypatch, list(reversed(rows)))
