@@ -1,6 +1,6 @@
 # dispatcharr2otel
 
-An OpenTelemetry plugin for Dispatcharr v0.34.0 or newer. The plugin pushes metrics, logs and traces as OTLP/HTTP protobuf. It does not run a Prometheus endpoint or use OTLP/gRPC. On-demand profiling is deferred to v0.2.0.
+An OpenTelemetry plugin for Dispatcharr v0.34.0 or newer. The plugin pushes metrics, logs and traces as OTLP/HTTP protobuf. It does not run a Prometheus endpoint or use OTLP/gRPC. The plugin does not export profiles.
 
 ## Verify the release ZIP
 
