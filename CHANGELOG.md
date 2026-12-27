@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.1.2](https://github.com/rknightion/dispatcharr2otel/compare/v1.1.1...v1.1.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* **dashboard:** include avg rate series in Client transfer rate panel ([#185](https://github.com/rknightion/dispatcharr2otel/issues/185)) ([984efc8](https://github.com/rknightion/dispatcharr2otel/commit/984efc8be700ad5da515fe9953eb5c698489ec81))
+
+
+### Documentation
+
+* refresh documentation for changes since v1.1.1 ([#187](https://github.com/rknightion/dispatcharr2otel/issues/187)) ([69a5cc9](https://github.com/rknightion/dispatcharr2otel/commit/69a5cc983ea818b5619c80dae811dcde688ddbf9))
+
 ## [1.1.1](https://github.com/rknightion/dispatcharr2otel/compare/v1.1.0...v1.1.1) (2026-12-27)
 
 
