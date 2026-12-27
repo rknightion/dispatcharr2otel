@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.1.3](https://github.com/rknightion/dispatcharr2otel/compare/v1.1.2...v1.1.3) (2026-12-27)
+
+
+### Bug Fixes
+
+* align system event attributes with the registry ([#198](https://github.com/rknightion/dispatcharr2otel/issues/198)) ([3ead04d](https://github.com/rknightion/dispatcharr2otel/commit/3ead04de99eb649956438a424d7066a153310f93))
+
+
+### Documentation
+
+* clarify plugin setup and delivery checks ([#196](https://github.com/rknightion/dispatcharr2otel/issues/196)) ([1e11365](https://github.com/rknightion/dispatcharr2otel/commit/1e1136531cc8631a87f5595886ec49cda5024955))
+
 ## [1.1.2](https://github.com/rknightion/dispatcharr2otel/compare/v1.1.1...v1.1.2) (2026-12-27)
 
 
