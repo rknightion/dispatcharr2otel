@@ -1,5 +1,30 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+# Weaver uses the same clone error heading for bad refs and transport failures,
+# and can wrap the heading and cause onto different lines. Retry only the latter.
+weaver_retry := '''
+weaver_retry() (
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    for attempt in 1 2 3; do
+        if "$@" > "$log" 2>&1; then
+            cat "$log"
+            exit
+        else
+            status=$?
+        fi
+        cat "$log" >&2
+        if [ "$attempt" -eq 3 ] ||
+            ! grep -Fq 'Git error occurred while cloning' "$log" ||
+            ! grep -Eq 'An I/?O error occurred when talking to the server' "$log"; then
+            exit "$status"
+        fi
+        printf 'Weaver registry clone failed (attempt %s/3); retrying in %ss\n' "$attempt" "$attempt" >&2
+        sleep "$attempt"
+    done
+)
+'''
+
 # Show the task surface
 default:
     @just --list
@@ -76,13 +101,17 @@ gen-semconv:
 # Validate the registry, generated files and actual OTLP payloads
 [group('check')]
 check-semconv:
-    .tools/weaver registry check --v2 -r registry/
-    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; \
-        just _render-semconv "$tmp"; \
-        stale=0; \
-        diff -u dispatcharr2otel/_semconv.py "$tmp/_semconv.py" || stale=1; \
-        diff -u docs/reference/telemetry.md "$tmp/telemetry.md" || stale=1; \
-        if (( stale )); then echo 'Generated SemConv files differ; run just gen-semconv.' >&2; exit 1; fi
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{ weaver_retry }}
+    weaver_retry .tools/weaver registry check --v2 -r registry/
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    just _render-semconv "$tmp"
+    stale=0
+    diff -u dispatcharr2otel/_semconv.py "$tmp/_semconv.py" || stale=1
+    diff -u docs/reference/telemetry.md "$tmp/telemetry.md" || stale=1
+    if (( stale )); then echo 'Generated SemConv files differ; run just gen-semconv.' >&2; exit 1; fi
     python3 -m tools.live_check
 
 # Build, install and reload on a disposable dev host (preview with just --dry-run)
@@ -92,8 +121,11 @@ deploy-dev host remote_dir="/opt/dispatcharr/data/plugins/dispatcharr2otel" api_
     python3 -m tools.deploy_dev -- {{ quote(host) }} {{ quote(remote_dir) }} {{ quote(api_url) }}
 
 _render-semconv output:
-    .tools/weaver registry generate --v2 -r registry/ -t templates/registry python {{ quote(output) }}
-    .tools/weaver registry generate --v2 -r registry/ -t templates/registry markdown {{ quote(output) }}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{ weaver_retry }}
+    weaver_retry .tools/weaver registry generate --v2 -r registry/ -t templates/registry python {{ quote(output) }}
+    weaver_retry .tools/weaver registry generate --v2 -r registry/ -t templates/registry markdown {{ quote(output) }}
 
 # Run the full local and CI gate
 [group('check')]
