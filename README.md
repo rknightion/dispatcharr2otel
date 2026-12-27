@@ -8,13 +8,16 @@
 
 OpenTelemetry plugin (`manifest_version: 2`) for [Dispatcharr](https://github.com/Dispatcharr/Dispatcharr) IPTV and stream management (v0.34.0 or newer). It pushes metrics, logs and traces to an OTLP/HTTP receiver as binary protobuf with gzip enabled by default. The packaged ZIP runs on Dispatcharr's Python 3.13 runtime with zero external Python dependencies and no listening port to expose.
 
-Unlike pull-based Prometheus exporters such as `dispatcharr_exporter`, dispatcharr2otel runs inside Dispatcharr's elected leader service and exports all three signals to OpenTelemetry Collector, Grafana Alloy, Grafana Cloud, or Prometheus, Loki and Tempo. It does not run a Prometheus `/metrics` endpoint or use OTLP/gRPC. On-demand profiling is deferred to v0.2.0; no profiling action is exposed.
+The plugin runs inside Dispatcharr's elected leader service. Send telemetry to an OTLP/HTTP
+receiver such as OpenTelemetry Collector, Grafana Alloy or Grafana Cloud. For a Prometheus-based
+metrics setup, use an OTLP receiver to ingest the metrics.
 
 ![Grafana overview dashboard showing Dispatcharr plugin health, active streams and clients, provider slot usage, stream bitrate and SystemEvents](docs/images/dashboard-overview.png)
 
 ## Quick start
 
 1. Download `dispatcharr2otel-<version>.zip` and its `.sha256` checksum from [GitHub Releases](https://github.com/rknightion/dispatcharr2otel/releases/latest).
+   The [setup guide](docs/index.md#verify-the-release-zip) shows how to verify the build attestation before uploading.
 2. In Dispatcharr, open **Plugins**, upload the ZIP, review the manifest v2 capabilities (`persistent_service`, `outbound_network`, `proxy_internals`, `user_data`) and enable the plugin.
 3. Set **OTLP/HTTP base endpoint** (`otlp_endpoint`) to your receiver's base URL (for example `https://collector.example` - omit `/v1/metrics`, `/v1/logs` and `/v1/traces`), configure `otlp_headers` over HTTPS if authentication is required, and run **Test OTLP Connection**.
 4. Optionally push the bundled 8-tab Grafana v2 dashboard (`deploy/grafana/dispatcharr.json`, requires Grafana 12 or newer) with [gcx](https://github.com/grafana/gcx):
@@ -23,7 +26,8 @@ Unlike pull-based Prometheus exporters such as `dispatcharr_exporter`, dispatcha
 gcx resources push -p deploy/grafana/dispatcharr.json --omit-manager-fields
 ```
 
-See the [setup guide](https://m7kni.io/dispatcharr2otel/) ([`docs/index.md`](docs/index.md)) for TLS CA bundles, privacy defaults and troubleshooting.
+Use **OTLP Exporter Status** to see the last delivery attempt for each signal. The
+[setup guide](https://m7kni.io/dispatcharr2otel/) covers TLS CA bundles, privacy defaults and troubleshooting.
 
 ## Telemetry signals
 

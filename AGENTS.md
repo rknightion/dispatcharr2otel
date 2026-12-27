@@ -1,6 +1,6 @@
 # dispatcharr2otel
 
-OpenTelemetry plugin for Dispatcharr (`manifest_version: 2`). Exports OTLP/HTTP metrics, logs and traces without external runtime dependencies. On-demand profiling is deferred to v0.2.0.
+OpenTelemetry plugin for Dispatcharr (`manifest_version: 2`). Exports OTLP/HTTP metrics, logs and traces without external runtime dependencies. The plugin does not export profiles.
 
 <!-- BEGIN vended: rknightion/.github -->
 ## Contributor rules (vended)
