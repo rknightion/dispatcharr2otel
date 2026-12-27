@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/rknightion/dispatcharr2otel/compare/v1.1.0...v1.1.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **otlp:** require HTTPS for non-loopback endpoints with headers ([#181](https://github.com/rknightion/dispatcharr2otel/issues/181)) ([132169a](https://github.com/rknightion/dispatcharr2otel/commit/132169ac01f228601fc2a96e755e917ce394ce99))
+
 ## [1.1.0](https://github.com/rknightion/dispatcharr2otel/compare/v1.0.2...v1.1.0) (2026-12-27)
 
 
