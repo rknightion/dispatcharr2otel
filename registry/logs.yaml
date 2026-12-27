@@ -64,7 +64,6 @@ attribute_groups:
     visibility: internal
     attributes:
       - ref: dispatcharr.output.profile.name
-      - ref: user.name
       - ref: client.address
       - ref: user_agent.original
       - ref: dispatcharr.event.reason
@@ -219,7 +218,8 @@ events:
     brief: A sign-in attempt failed.
     annotations: {system_event_type: login_failed}
     attributes:
-      - ref_group: dispatcharr.event.auth
+      - ref: client.address
+      - ref: user_agent.original
       - ref: dispatcharr.event.reason
   - name: dispatcharr.auth.logout
     stability: development
