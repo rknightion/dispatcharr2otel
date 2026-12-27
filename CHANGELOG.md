@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.1.0](https://github.com/rknightion/dispatcharr2otel/compare/v1.0.2...v1.1.0) (2026-12-27)
+
+
+### Features
+
+* report exporter status and clarify connection diagnostics ([#158](https://github.com/rknightion/dispatcharr2otel/issues/158)) ([a7f92ac](https://github.com/rknightion/dispatcharr2otel/commit/a7f92acc14103895330071c4a23eb605529b117d))
+* route telemetry per signal and attest release packages ([#163](https://github.com/rknightion/dispatcharr2otel/issues/163)) ([367d38a](https://github.com/rknightion/dispatcharr2otel/commit/367d38a5a5df227c26c97947ae7d25796f1315d7))
+
+
+### Bug Fixes
+
+* batch metric reads and align host test doubles ([#161](https://github.com/rknightion/dispatcharr2otel/issues/161)) ([d16fbe9](https://github.com/rknightion/dispatcharr2otel/commit/d16fbe9e5d54404fe206fb55e7818e699f3f0e4f))
+* clarify settings and distinguish unknown expiry from expired ([#165](https://github.com/rknightion/dispatcharr2otel/issues/165)) ([b6b6de8](https://github.com/rknightion/dispatcharr2otel/commit/b6b6de8d616fab8adc4e982b785b0678e0c4e1d6))
+* **dashboard:** collapse optional plugin rows and add empty-state panel guidance ([#174](https://github.com/rknightion/dispatcharr2otel/issues/174)) ([69dc03a](https://github.com/rknightion/dispatcharr2otel/commit/69dc03a9e08496187aa79a08133e379e858fa18d))
+* **otlp,signals:** ack OTLP partial rejections, preserve split multiline logs, and fix trace/rate fidelity ([#171](https://github.com/rknightion/dispatcharr2otel/issues/171)) ([51c11b3](https://github.com/rknightion/dispatcharr2otel/commit/51c11b36baa8715b778080690c8efde4c1a2e601))
+
+
+### Documentation
+
+* refresh documentation for changes since 50f2c4effb86 ([#173](https://github.com/rknightion/dispatcharr2otel/issues/173)) ([cecd770](https://github.com/rknightion/dispatcharr2otel/commit/cecd770af4a32468d022d354a085cd366b61ddaa))
+* refresh documentation for changes since 753c6795fd36 ([#167](https://github.com/rknightion/dispatcharr2otel/issues/167)) ([50f2c4e](https://github.com/rknightion/dispatcharr2otel/commit/50f2c4effb86bc6b476a2a13ac6c2b6a0833d763))
+* refresh documentation for changes since v1.0.2 ([#162](https://github.com/rknightion/dispatcharr2otel/issues/162)) ([753c679](https://github.com/rknightion/dispatcharr2otel/commit/753c6795fd36f12dc7d7ac368634844328d0a0f6))
+
 ## [1.0.2](https://github.com/rknightion/dispatcharr2otel/compare/v1.0.1...v1.0.2) (2026-12-24)
 
 
