@@ -34,7 +34,7 @@ jobs:
     steps:
       - name: Mint a scoped release token
         id: bao
-        uses: rknightion/.github/.github/actions/broker-token@3d77032df47706a708540206e0ed9b9fabe2661a # v1.68.1
+        uses: rknightion/.github/.github/actions/broker-token@4c357ce7cfb8d9b7f6282fd66125ec065daa7458 # v1.69.1
         with:
           permission-set: release-please-dispatcharr2otel
           tailscale-client-id: ${{ secrets.TS_WIF_CLIENT_ID }}
@@ -64,10 +64,10 @@ jobs:
           persist-credentials: false
 
       - name: Set up uv
-        uses: rknightion/.github/.github/actions/setup-uv@3d77032df47706a708540206e0ed9b9fabe2661a # v1.68.1
+        uses: rknightion/.github/.github/actions/setup-uv@4c357ce7cfb8d9b7f6282fd66125ec065daa7458 # v1.69.1
 
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@3d77032df47706a708540206e0ed9b9fabe2661a # v1.68.1
+        uses: rknightion/.github/.github/actions/setup-just@4c357ce7cfb8d9b7f6282fd66125ec065daa7458 # v1.69.1
 
       - name: Build and validate plugin ZIP
         run: |
@@ -81,7 +81,7 @@ jobs:
 
       - name: Mint a scoped release token for asset upload
         id: bao
-        uses: rknightion/.github/.github/actions/broker-token@3d77032df47706a708540206e0ed9b9fabe2661a # v1.68.1
+        uses: rknightion/.github/.github/actions/broker-token@4c357ce7cfb8d9b7f6282fd66125ec065daa7458 # v1.69.1
         with:
           permission-set: release-please-dispatcharr2otel
           tailscale-client-id: ${{ secrets.TS_WIF_CLIENT_ID }}
