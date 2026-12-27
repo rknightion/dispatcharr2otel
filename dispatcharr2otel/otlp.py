@@ -23,12 +23,20 @@ from struct import pack
 from typing import Final, Literal, Never, Protocol
 from urllib import request
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
 
 from . import _semconv as sem
 from ._dispatcharr import require_outbound_network
 from ._metadata import VERSION
-from .config import SIGNALS, RuntimeConfig, Signal, _client_tls_error, _endpoint_error
+from .config import (
+    SIGNALS,
+    RuntimeConfig,
+    Signal,
+    _base_transport_error,
+    _client_tls_error,
+    _effective_headers,
+    _endpoint_error,
+    _signal_transport_error,
+)
 
 DEFAULT_METRICS_PATH = "/v1/metrics"
 DEFAULT_LOGS_PATH = "/v1/logs"
@@ -144,11 +152,6 @@ def observe_duration[Key](
 def signal_url(base_endpoint: str, signal_path: str) -> str:
     """Join an OTLP/HTTP base endpoint and signal path without duplicate slashes."""
     return f"{base_endpoint.rstrip('/')}/{signal_path.lstrip('/')}"
-
-
-def _origin(endpoint: str) -> tuple[str, str | None, int]:
-    url = urlsplit(endpoint)
-    return url.scheme, url.hostname, url.port or (443 if url.scheme == "https" else 80)
 
 
 # Field numbers and wire types follow opentelemetry-proto v1.10.0.
@@ -878,11 +881,23 @@ class OtlpHttpExporter:
             config.otlp_client_certificate, config.otlp_client_key
         ):
             return error
-        if override := config.endpoint_override(signal):
-            return _endpoint_error(override, setting=f"otlp_{signal}_endpoint") or (
+        override = config.endpoint_override(signal)
+        if override:
+            if error := _endpoint_error(override, setting=f"otlp_{signal}_endpoint") or (
                 _endpoint_error(config.otlp_endpoint) if config.otlp_endpoint else None
-            )
-        return _endpoint_error(config.otlp_endpoint)
+            ):
+                return error
+        elif error := _endpoint_error(config.otlp_endpoint):
+            return error
+        return _base_transport_error(
+            config.otlp_endpoint, config.otlp_headers
+        ) or _signal_transport_error(
+            signal,
+            config.otlp_endpoint,
+            config.otlp_headers,
+            override,
+            config.headers_override(signal),
+        )
 
     def _export(
         self,
@@ -1087,9 +1102,9 @@ class OtlpHttpExporter:
             base = config.otlp_endpoint
             override = config.endpoint_override(signal)
             url = override or signal_url(base, _SIGNAL_PATHS[signal])
-            signal_headers = getattr(config, f"otlp_{signal}_headers")
-            if not signal_headers and (not override or (base and _origin(base) == _origin(url))):
-                signal_headers = config.otlp_headers
+            signal_headers, _ = _effective_headers(
+                base, config.otlp_headers, override, config.headers_override(signal)
+            )
             headers = dict(signal_headers)
             headers["Content-Type"] = "application/x-protobuf"
             if config.otlp_compression == "gzip":

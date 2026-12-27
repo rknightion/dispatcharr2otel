@@ -95,6 +95,10 @@ class RuntimeConfig:
         """Return the full configured URL for a signal, or an empty string."""
         return getattr(self, f"otlp_{signal}_endpoint")
 
+    def headers_override(self, signal: Signal) -> tuple[tuple[str, str], ...]:
+        """Return the configured header pairs for a signal, or an empty tuple."""
+        return getattr(self, f"otlp_{signal}_headers")
+
     def resource_attributes(
         self, *, dispatcharr_version: str, instance_id: str
     ) -> tuple[tuple[str, str], ...]:
@@ -186,6 +190,89 @@ def _client_tls_error(certificate: str, key: str) -> str | None:
     return None
 
 
+def _origin(endpoint: str) -> tuple[str, str | None, int]:
+    url = urlsplit(endpoint)
+    return url.scheme, url.hostname, url.port or (443 if url.scheme == "https" else 80)
+
+
+def _is_loopback_host(host: str) -> bool:
+    if host.lower() == "localhost":
+        return True
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return False
+    mapped = getattr(address, "ipv4_mapped", None)
+    return address.is_loopback or (mapped is not None and mapped.is_loopback)
+
+
+def _is_non_loopback_http(endpoint: str) -> bool:
+    if not endpoint:
+        return False
+    try:
+        url = urlsplit(endpoint)
+        host = url.hostname
+    except ValueError:
+        return False
+    if url.scheme != "http" or not host:
+        return False
+    return not _is_loopback_host(host)
+
+
+def _effective_headers(
+    base_endpoint: str,
+    base_headers: tuple[tuple[str, str], ...],
+    override_endpoint: str,
+    signal_headers: tuple[tuple[str, str], ...],
+) -> tuple[tuple[tuple[str, str], ...], str | None]:
+    """Resolve effective headers for a signal and which setting supplied them."""
+    if signal_headers:
+        return signal_headers, "signal"
+    if base_headers and (
+        not override_endpoint
+        or (base_endpoint and _origin(base_endpoint) == _origin(override_endpoint))
+    ):
+        return base_headers, "base"
+    return (), None
+
+
+def _https_headers_error(endpoint_setting: str, header_setting: str) -> str:
+    endpoint_label = _FORM_LABELS[endpoint_setting]
+    header_label = _FORM_LABELS[header_setting]
+    return (
+        f"{endpoint_label} must use HTTPS for non-loopback receivers "
+        f"when {header_label} are configured."
+    )
+
+
+def _base_transport_error(
+    base_endpoint: str, base_headers: tuple[tuple[str, str], ...]
+) -> str | None:
+    if base_endpoint and base_headers and _is_non_loopback_http(base_endpoint):
+        return _https_headers_error("otlp_endpoint", "otlp_headers")
+    return None
+
+
+def _signal_transport_error(
+    signal: Signal,
+    base_endpoint: str,
+    base_headers: tuple[tuple[str, str], ...],
+    override_endpoint: str,
+    signal_headers: tuple[tuple[str, str], ...],
+) -> str | None:
+    endpoint = override_endpoint or base_endpoint
+    if not _is_non_loopback_http(endpoint):
+        return None
+    effective, source = _effective_headers(
+        base_endpoint, base_headers, override_endpoint, signal_headers
+    )
+    if not effective:
+        return None
+    endpoint_setting = f"otlp_{signal}_endpoint" if override_endpoint else "otlp_endpoint"
+    header_setting = f"otlp_{signal}_headers" if source == "signal" else "otlp_headers"
+    return _https_headers_error(endpoint_setting, header_setting)
+
+
 def _tls_file(path: str, data_dir: Any) -> str:
     if "\x00" in path:
         raise ValueError
@@ -268,6 +355,16 @@ def parse_settings(context: Mapping[str, Any]) -> RuntimeConfig:
     ):
         base_label = _FORM_LABELS["otlp_endpoint"]
         error = error or f"Configure {base_label} or a full URL for every enabled OTLP signal."
+    if error is None:
+        error = _base_transport_error(endpoints["otlp"], headers["otlp"])
+        for signal in SIGNALS:
+            error = error or _signal_transport_error(
+                signal,
+                endpoints["otlp"],
+                headers["otlp"],
+                endpoints[f"otlp_{signal}"],
+                headers[f"otlp_{signal}"],
+            )
 
     certificate = _text(settings.get("otlp_client_certificate"))
     key = _text(settings.get("otlp_client_key"))

@@ -302,6 +302,194 @@ def test_plugin_actions_do_not_echo_operator_inputs() -> None:
     assert unknown["status"] == "error" and "action-canary" not in str(unknown)
 
 
+@pytest.mark.parametrize(
+    ("settings", "expected_labels", "forbidden_markers"),
+    [
+        (
+            {
+                "otlp_endpoint": "http://collector.example:4318",
+                "otlp_headers": "Authorization=Bearer base-secret-canary",
+            },
+            ("OTLP/HTTP base endpoint", "OTLP headers"),
+            ("otlp_endpoint", "otlp_headers", "base-secret-canary", "collector.example", "http://"),
+        ),
+        (
+            {
+                "otlp_endpoint": "http://192.0.2.10:4318",
+                "otlp_headers": "X-API-Key=ip-secret-canary",
+            },
+            ("OTLP/HTTP base endpoint", "OTLP headers"),
+            ("otlp_endpoint", "otlp_headers", "ip-secret-canary", "192.0.2.10", "http://"),
+        ),
+        (
+            {
+                "otlp_endpoint": "http://198.51.100.10:4318",
+                "otlp_headers": "X-API-Key=remote-ip-canary",
+            },
+            ("OTLP/HTTP base endpoint", "OTLP headers"),
+            ("otlp_endpoint", "otlp_headers", "remote-ip-canary", "198.51.100.10", "http://"),
+        ),
+        (
+            {
+                "otlp_endpoint": "http://[2001:db8::1]:4318",
+                "otlp_headers": "Authorization=Bearer v6-secret-canary",
+            },
+            ("OTLP/HTTP base endpoint", "OTLP headers"),
+            ("otlp_endpoint", "otlp_headers", "v6-secret-canary", "2001:db8::1", "http://"),
+        ),
+        (
+            {
+                "otlp_endpoint": "http://[::ffff:192.0.2.10]:4318",
+                "otlp_headers": "Authorization=Bearer mapped-secret-canary",
+            },
+            ("OTLP/HTTP base endpoint", "OTLP headers"),
+            ("otlp_endpoint", "otlp_headers", "mapped-secret-canary", "192.0.2.10", "http://"),
+        ),
+        (
+            {
+                "otlp_endpoint": _ENDPOINT,
+                "otlp_metrics_endpoint": "http://metrics.example:4318/v1/metrics",
+                "otlp_metrics_headers": "Authorization=Bearer metrics-secret-canary",
+                "enable_metrics": False,
+            },
+            ("OTLP/HTTP metrics endpoint", "OTLP metrics headers"),
+            (
+                "otlp_metrics_endpoint",
+                "otlp_metrics_headers",
+                "metrics-secret-canary",
+                "metrics.example",
+                "http://",
+            ),
+        ),
+        (
+            {
+                "otlp_endpoint": "",
+                "otlp_logs_endpoint": "http://logs.example:4318/v1/logs",
+                "otlp_logs_headers": "Authorization=Bearer logs-secret-canary",
+                "enable_metrics": False,
+                "enable_traces": False,
+            },
+            ("OTLP/HTTP logs endpoint", "OTLP logs headers"),
+            (
+                "otlp_logs_endpoint",
+                "otlp_logs_headers",
+                "logs-secret-canary",
+                "logs.example",
+                "http://",
+            ),
+        ),
+        (
+            {
+                "otlp_endpoint": _ENDPOINT,
+                "otlp_traces_endpoint": "http://traces.example:4318/v1/traces",
+                "otlp_traces_headers": "Authorization=Bearer traces-secret-canary",
+            },
+            ("OTLP/HTTP traces endpoint", "OTLP traces headers"),
+            (
+                "otlp_traces_endpoint",
+                "otlp_traces_headers",
+                "traces-secret-canary",
+                "traces.example",
+                "http://",
+            ),
+        ),
+        (
+            {
+                "otlp_endpoint": "http://collector.example:4318",
+                "otlp_headers": "Authorization=Bearer inherited-secret-canary",
+                "otlp_logs_endpoint": "http://collector.example:4318/custom/logs",
+            },
+            ("OTLP/HTTP", "OTLP headers"),
+            (
+                "otlp_endpoint",
+                "otlp_logs_endpoint",
+                "otlp_headers",
+                "inherited-secret-canary",
+                "collector.example",
+                "http://",
+            ),
+        ),
+    ],
+)
+def test_non_loopback_http_with_headers_is_rejected_without_leaking(
+    settings: dict[str, object],
+    expected_labels: tuple[str, ...],
+    forbidden_markers: tuple[str, ...],
+) -> None:
+    config = parse_settings({"settings": settings})
+    assert config.validation_error
+    assert "HTTPS" in config.validation_error
+    for label in expected_labels:
+        assert label in config.validation_error
+    for marker in forbidden_markers:
+        assert marker not in config.validation_error
+    probe = probe_connection(config)
+    assert probe == {"status": "error", "message": config.validation_error}
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {
+            "otlp_endpoint": "https://collector.example:4318",
+            "otlp_headers": "Authorization=Bearer secret-canary",
+            "otlp_traces_endpoint": "https://traces.example:4318/v1/traces",
+            "otlp_traces_headers": "Authorization=Bearer trace-canary",
+        },
+        {
+            "otlp_endpoint": "http://localhost:4318",
+            "otlp_headers": "Authorization=Bearer loopback-canary",
+        },
+        {
+            "otlp_endpoint": "http://LOCALHOST:4318",
+            "otlp_headers": "Authorization=Bearer loopback-canary",
+        },
+        {
+            "otlp_endpoint": "http://127.0.0.1:4318",
+            "otlp_headers": "Authorization=Bearer loopback-canary",
+        },
+        {
+            "otlp_endpoint": "http://127.0.1.1:4318",
+            "otlp_headers": "Authorization=Bearer loopback-canary",
+        },
+        {
+            "otlp_endpoint": "http://[::1]:4318",
+            "otlp_headers": "Authorization=Bearer loopback-canary",
+        },
+        {
+            "otlp_endpoint": "http://[::ffff:127.0.0.1]:4318",
+            "otlp_headers": "Authorization=Bearer loopback-canary",
+        },
+        {
+            "otlp_endpoint": "http://localhost:4318",
+            "otlp_logs_endpoint": "http://127.0.0.1:4318/v1/logs",
+            "otlp_logs_headers": "Authorization=Bearer loopback-logs-canary",
+        },
+        {
+            "otlp_endpoint": "http://collector.example:4318",
+            "otlp_logs_endpoint": "http://logs.example:4318/v1/logs",
+        },
+        {
+            "otlp_endpoint": "https://collector.example:4318",
+            "otlp_headers": "Authorization=Bearer base-canary",
+            "otlp_logs_endpoint": "http://logs.example:4318/v1/logs",
+        },
+        {
+            "otlp_endpoint": "",
+            "otlp_headers": "Authorization=Bearer unused-base-canary",
+            "otlp_metrics_endpoint": "http://metrics.example:4318/v1/metrics",
+            "enable_logs": False,
+            "enable_traces": False,
+        },
+    ],
+)
+def test_non_loopback_http_exceptions_and_loopback_with_headers_are_accepted(
+    settings: dict[str, object],
+) -> None:
+    config = parse_settings({"settings": settings})
+    assert config.validation_error is None
+
+
 def test_state_replaces_atomically_and_keeps_identity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
