@@ -2192,7 +2192,28 @@
                       "kind": "DataQuery",
                       "spec": {
                         "expr": "dispatcharr_client_transfer_rate_bit_per_second{job=\"$job\", dispatcharr_rate_kind=\"current\"}",
-                        "legendFormat": "{{dispatcharr_client_device}} ch {{dispatcharr_channel_number}}",
+                        "legendFormat": "{{dispatcharr_client_device}} ch {{dispatcharr_channel_number}} current",
+                        "instant": false,
+                        "range": true
+                      },
+                      "version": "v0"
+                    }
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "refId": "B",
+                    "query": {
+                      "datasource": {
+                        "name": "${ds_prometheus}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "expr": "dispatcharr_client_transfer_rate_bit_per_second{job=\"$job\", dispatcharr_rate_kind=\"avg\"}",
+                        "legendFormat": "{{dispatcharr_client_device}} ch {{dispatcharr_channel_number}} avg",
                         "instant": false,
                         "range": true
                       },

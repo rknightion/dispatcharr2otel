@@ -194,3 +194,29 @@ def test_narrow_timeseries_and_bargauge_layouts() -> None:
                 if viz["group"] == "bargauge":
                     assert viz["spec"]["fieldConfig"]["defaults"].get("displayName"), panel["title"]
                     assert viz["spec"]["options"].get("sizing") == "manual", panel["title"]
+
+
+def test_client_transfer_rate_includes_current_and_average_rates() -> None:
+    dashboard = json.loads(_DASHBOARD.read_text("utf-8"))
+    panel = next(
+        element["spec"]
+        for element in dashboard["spec"]["elements"].values()
+        if element["spec"]["title"] == "Client transfer rate"
+    )
+    queries = panel["data"]["spec"]["queries"]
+    by_kind: dict[str, tuple[str, str]] = {}
+    for query in queries:
+        spec = query["spec"]["query"]["spec"]
+        expr = spec["expr"]
+        assert "dispatcharr_client_transfer_rate_bit_per_second" in expr
+        match = re.search(r'dispatcharr_rate_kind="([^"]+)"', expr)
+        assert match is not None, expr
+        by_kind[match.group(1)] = (query["spec"]["refId"], spec["legendFormat"])
+
+    assert set(by_kind) == {"current", "avg"}
+    current_ref, current_legend = by_kind["current"]
+    avg_ref, avg_legend = by_kind["avg"]
+    assert current_ref != avg_ref
+    assert current_legend != avg_legend
+    assert "current" in current_legend.lower()
+    assert "avg" in avg_legend.lower()
