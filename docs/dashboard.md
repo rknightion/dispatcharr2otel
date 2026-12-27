@@ -36,6 +36,8 @@ Log panels also match `service_instance_id=~".+"`. Only the plugin's OTLP logs c
 - **Traces**: span rate, latency and errors from TraceQL metrics, and trace tables for playback, web requests, Celery and ingestion.
 - **Exporter health**: export operations, items that failed to export, trace bridge saturation, export and collector duration, each collector's last success and errors, series count and Celery queues.
 
+The **Client transfer rate** panel shows current and average rates with separate legends. For VOD and catch-up clients, only average rates are available when the source data provides them. See the [catch-up data caveat](signals.md#metrics).
+
 An export operation includes any HTTP retry. If the retry succeeds, the operation counts as a success.
 An item left unacknowledged can be counted again on a later retry, so item failures do not measure
 permanent loss. Read the bridge drain series separately: it counts drains where the Redis trace bridge
