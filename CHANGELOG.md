@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.4](https://github.com/rknightion/dispatcharr2otel/compare/v1.1.3...v1.1.4) (2026-12-28)
+
+
+### Documentation
+
+* refresh documentation for changes since v1.1.2 ([#199](https://github.com/rknightion/dispatcharr2otel/issues/199)) ([6c62fb7](https://github.com/rknightion/dispatcharr2otel/commit/6c62fb7de04513835770889a6777afe214130cf0))
+
 ## [1.1.3](https://github.com/rknightion/dispatcharr2otel/compare/v1.1.2...v1.1.3) (2026-12-27)
 
 
