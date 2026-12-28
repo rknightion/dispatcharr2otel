@@ -1,6 +1,6 @@
 """OpenTelemetry plugin for Dispatcharr."""
 
-__version__ = "1.1.3"  # x-release-please-version
+__version__ = "1.1.4"  # x-release-please-version
 
 from .plugin import Plugin
 
