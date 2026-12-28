@@ -29,6 +29,8 @@ The file tailer follows `/data/logs/dispatcharr.log` across rotation and truncat
 
 Credentials are scrubbed from recognised log formats even with `include_source_urls` on. Keep it off to hide remaining HTTP(S) URLs in logs and event-derived traces. Where supported, the metric opt-in adds an M3U server hostname, not a provider URL. Structured events can still include client addresses, usernames and user agents where the schema allows them. The metric client-identity controls do not switch off these event fields.
 
+Blocked M3U and EPG requests and failed sign-ins omit attempted usernames from their SystemEvent records. Successful sign-ins and sign-outs can include the authenticated username. Event reasons are limited to recognised values, including `Invalid XC credentials` and `Network access denied (XC API)`; unrecognised reasons are omitted.
+
 ## Traces
 
 Event-derived spans follow channel playback and clients, including stream switches and failovers. The same pipeline covers M3U and EPG activity, VOD and DVR lifecycle events. Relevant structured logs carry trace and span IDs for correlation.
