@@ -15,9 +15,13 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # On a push to main whose tree the merged pull request already tested, tested_tree is 'true' and
+  # gate and runtime-py313 skip.
   changes:
     permissions:
       contents: read
+      pull-requests: read # the pull request merged by a push
+      checks: read # that pull request's check runs
     uses: rknightion/.github/.github/workflows/changes.yml@5219cef42be4ef05913f17b3a601b6abf7e1f003 # v1.69.13
     with:
       version-files: |
@@ -37,11 +41,14 @@ jobs:
         .github/python/ruff.toml
         .grafana/Dockerfile
         .vended.json
+      tested-check: |
+        ci-success
+        gate (python 3.15)
 
   gate:
     name: gate (python 3.15)
     needs: [changes]
-    if: needs.changes.outputs.app == 'true'
+    if: needs.changes.outputs.app == 'true' && needs.changes.outputs.tested_tree != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -66,7 +73,7 @@ jobs:
   runtime-py313:
     name: dispatcharr runtime (python 3.13)
     needs: [changes]
-    if: needs.changes.outputs.app == 'true'
+    if: needs.changes.outputs.app == 'true' && needs.changes.outputs.tested_tree != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -157,10 +164,14 @@ jobs:
           echo "A required job failed or was cancelled: ${RESULTS}"
           exit 1
 
+      # A skipped job reports success. gate and runtime-py313 may be skipped only when changes
+      # succeeded and said app 'false', or, on a push, tested_tree 'true'. semconv must always pass.
       - name: Fail if a required suite was skipped without a verdict
         env:
+          EVENT: ${{ github.event_name }}
           CHANGES: ${{ needs.changes.result }}
           APP: ${{ needs.changes.outputs.app }}
+          TESTED: ${{ needs.changes.outputs.tested_tree }}
           SUITES: >-
             gate=${{ needs.gate.result }}
             runtime-py313=${{ needs.runtime-py313.result }}
@@ -170,11 +181,19 @@ jobs:
             echo "::error::changes gave no verdict (result $CHANGES, app '$APP')"
             exit 1
           fi
+          if [[ "$TESTED" != true && "$TESTED" != false ]]; then
+            echo "::error::changes gave no tested_tree verdict ('$TESTED')"
+            exit 1
+          fi
+          must_run="$APP"
+          if [[ "$EVENT" == push && "$TESTED" == true ]]; then
+            must_run=false
+          fi
           read -r -a suites <<< "$SUITES"
           for suite in "${suites[@]}"; do
             job=${suite%%=*}
             result=${suite#*=}
-            if [[ ( "$APP" == true || "$job" == semconv ) && "$result" != success ]]; then
+            if [[ ( "$must_run" == true || "$job" == semconv ) && "$result" != success ]]; then
               echo "::error::$job had to pass, and ended '${result:-missing}'"
               exit 1
             fi
