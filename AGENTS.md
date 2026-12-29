@@ -52,7 +52,14 @@ for recipes, CI and examples.
 
 The repository's task surface is [justfile](justfile). Run `just --list` to discover recipes and run `just` with stdin from `/dev/null`.
 
-- `just check` is the full local and CI gate (`fmt-check`, `lint`, `typecheck`, `test`, `check-plugin`). It must pass before committing.
+- `just check` is the local gate. It runs `fmt-check`, `lint`, `typecheck`, `test`, `check-plugin`
+  and `check-dashboard`. It must pass before committing.
+- `just check-dashboard` verifies that the committed Grafana dashboard matches its generator.
+- `just check-semconv` validates the semantic convention registry, generated files and synthetic
+  OTLP payloads. Run `just setup-weaver` first. This check is not part of `just check`.
+- In [CI](.github/workflows/ci.yml), `gate` runs `just check` on Python 3.15. The separate
+  `runtime-py313` job checks the plugin package and runs the tests on Python 3.13. The `semconv`
+  job runs `just check-semconv` and checks the docs, even on documentation-only pull requests.
 - `just setup` syncs the locked uv environment.
 - `just package` builds the distributable plugin ZIP in `dist/`.
 
