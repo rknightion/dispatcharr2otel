@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.5](https://github.com/rknightion/dispatcharr2otel/compare/v1.1.4...v1.1.5) (2026-12-30)
+
+
+### Documentation
+
+* describe the dashboard and semantic convention gates ([#212](https://github.com/rknightion/dispatcharr2otel/issues/212)) ([2b8abf3](https://github.com/rknightion/dispatcharr2otel/commit/2b8abf3f438064ad2d6d4f54a40bc8642e75e258))
+
 ## [1.1.4](https://github.com/rknightion/dispatcharr2otel/compare/v1.1.3...v1.1.4) (2026-12-28)
 
 
