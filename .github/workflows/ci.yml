@@ -22,7 +22,7 @@ jobs:
       contents: read
       pull-requests: read # the pull request merged by a push
       checks: read # that pull request's check runs
-    uses: rknightion/.github/.github/workflows/changes.yml@2efa67952feb364ad519f84e2d1401387716f273 # v1.72.1
+    uses: rknightion/.github/.github/workflows/changes.yml@939a8c57bb5737d6399ae072c0830048356a0486 # v1.72.2
     with:
       version-files: |
         pyproject.toml:toml:project.version
@@ -59,10 +59,10 @@ jobs:
           persist-credentials: false
 
       - name: Set up uv
-        uses: rknightion/.github/.github/actions/setup-uv@2efa67952feb364ad519f84e2d1401387716f273 # v1.72.1
+        uses: rknightion/.github/.github/actions/setup-uv@939a8c57bb5737d6399ae072c0830048356a0486 # v1.72.2
 
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@2efa67952feb364ad519f84e2d1401387716f273 # v1.72.1
+        uses: rknightion/.github/.github/actions/setup-just@939a8c57bb5737d6399ae072c0830048356a0486 # v1.72.2
 
       - name: Sync (locked)
         run: just setup
@@ -84,7 +84,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up uv
-        uses: rknightion/.github/.github/actions/setup-uv@2efa67952feb364ad519f84e2d1401387716f273 # v1.72.1
+        uses: rknightion/.github/.github/actions/setup-uv@939a8c57bb5737d6399ae072c0830048356a0486 # v1.72.2
 
       - name: Sync Python 3.13 runtime environment
         run: uv sync --locked --python 3.13
@@ -108,7 +108,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@2efa67952feb364ad519f84e2d1401387716f273 # v1.72.1
+        uses: rknightion/.github/.github/actions/setup-just@939a8c57bb5737d6399ae072c0830048356a0486 # v1.72.2
 
       - name: Cache Weaver CLI
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -124,7 +124,7 @@ jobs:
 
       # This job runs on every pull request, documentation-only ones included.
       - name: Check the docs
-        uses: rknightion/.github/.github/actions/docs-check@2efa67952feb364ad519f84e2d1401387716f273 # v1.72.1
+        uses: rknightion/.github/.github/actions/docs-check@939a8c57bb5737d6399ae072c0830048356a0486 # v1.72.2
 
   # Pull requests run enforcing zizmor with annotations inside pr-metadata.yml; keep this
   # push caller on main so Code Scanning continues receiving zizmor SARIF uploads.
@@ -134,7 +134,7 @@ jobs:
       contents: read
       security-events: write
       actions: read
-    uses: rknightion/.github/.github/workflows/zizmor.yml@2efa67952feb364ad519f84e2d1401387716f273 # v1.72.1
+    uses: rknightion/.github/.github/workflows/zizmor.yml@939a8c57bb5737d6399ae072c0830048356a0486 # v1.72.2
 
   ci-success:
     name: ci-success
